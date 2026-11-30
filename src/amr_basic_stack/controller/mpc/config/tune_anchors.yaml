@@ -1,0 +1,9 @@
+# amrtune (tools/tune.py) 세 경로 출발점 A — 지도 (map) 좌표 [x m, y m, yaw deg].
+# 2026-11-28 밤: bags/2026-11-28/220501_tuned_mu060 의 /seq/status start 사건 A 그대로 (사람이 놓고 amrseq 가 잡은 자리).
+#   s1 circles8 · s3 polyline 은 이 자리에서 끝나고, s2 zigzag 는 짝수 data 다리 (fwd·rev) 뒤 이 자리로 돌아온다.
+# 경로 사이 이동 = 이 점들 사이 직선 (헤딩 그대로, line) + 제자리 회전 (rotate). 직선 길이 s1→s2 2.06 · s2→s3 1.69 · s3→s1 1.32 m.
+#   직선 위에 물건이 없는지 처음 한 번 사람이 확인할 것 (amrtune --dry --plot 그림).
+# 지도·측위를 바꾸면 다시 잡는다: 로봇을 놓고 amrtune --print-pose 로 지금 자리를 읽어 여기에 적는다.
+s1: [-0.0927, 1.3652, 22.41]
+s2: [-1.8842, 2.3834, -65.67]
+s3: [-1.2825, 0.8002, 24.49]

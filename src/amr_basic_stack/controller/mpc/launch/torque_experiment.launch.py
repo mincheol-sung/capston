@@ -146,7 +146,8 @@ _TRACK_KEYS = ["origin_mode", "origin_x", "origin_y", "origin_yaw_deg", "start_t
                # 지그재그 (2026-11-24): shape:=zigzag 와 zigzag_* (core/zigzag.py). 가속도·속도는 공용 accel·speed (2026-11-24 (8))
                "zigzag_n", "zigzag_length", "zigzag_angle_deg", "zigzag_profile", "zigzag_rot_s", "zigzag_dwell_s",
                "zigzag_reverse",                                                      # 2026-11-24 (10) false = 늘 전진
-               "zigzag_corner", "zigzag_corner_speed", "zigzag_turn_m"]               # 2026-11-25 pass = 꼭짓점에서 안 섬
+               "zigzag_corner", "zigzag_corner_speed", "zigzag_turn_m",               # 2026-11-25 pass = 꼭짓점에서 안 섬
+               "orbit_radius", "orbit_spin_turns", "orbit_spin_ramp", "orbit_rot_s", "orbit_dwell_s"]   # 2026-11-30 shape:=orbit (core/orbit.py)
 
 
 def _est_noise(share, preset, text):
@@ -342,7 +343,7 @@ def _resolve_max(out, context, share):
                        f"부하 {info['load'] * 100:.0f} % of 예산 {budget:.2f}, 기준 {info['T']:.1f} s, τ̄ {[round(x, 4) for x in info['tau_bar']]} N·m)")
 
 
-_TRACK_CHOICES = {"yaw_mode": ("tangent", "fixed", "spin"), "shape": ("figure8", "circles8", "line", "rotate", "square", "zigzag", "polyline"),
+_TRACK_CHOICES = {"yaw_mode": ("tangent", "fixed", "spin"), "shape": ("figure8", "circles8", "line", "rotate", "square", "zigzag", "polyline", "orbit"),
                   "zigzag_profile": ("sine", "square"), "zigzag_corner": ("stop", "pass"),
                   "origin_mode": ("robot", "fixed"), "square_corner_mode": ("pass", "stop"),
                   "speed_mod_shape": ("sin", "square"), "first_turn": ("left", "right")}

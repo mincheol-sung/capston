@@ -94,11 +94,19 @@ def default_n(shape):
     return 6
 
 
+
 class Abort(Exception):
     pass
 
 
-def run(a):
+REF, SEL, PP, FAULT, MPC = ("/figure8_reference_node", "/controller_select_node", "/pure_pursuit_node", "/fault_monitor_node",
+                            "/torque_mpc_node")
+LEG_KEYS = ("i", "kind", "ctrl", "round", "dir", "data_i", "preset", "cond")   # /seq/status 에 싣는 다리 값 (bag_runs.py 가 r["seq"] 로)
+
+
+def ros_node():
+    """rclpy 를 켜고 Seq 노드를 돌려준다. rclpy import 를 여기서 하는 것은 계획 함수 시험 (test_seq_plan · test_tune_plan) 을 ROS 없이 돌리려고.
+    2026-11-28 밤: run() 안에 있던 것을 tools/tune.py 와 같이 쓰려고 모듈 수준으로 꺼냈다 (동작은 그대로)."""
     import rclpy
     from nav_msgs.msg import Odometry
     from rclpy.node import Node
@@ -108,26 +116,24 @@ def run(a):
     from rclpy.signals import SignalHandlerOptions
     from std_msgs.msg import Bool, String
 
-    from amr_mpc.core import ref_config
-    from amr_mpc.body import mpc as mpc_mod
-
     latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-    REF, SEL, PP, FAULT = "/figure8_reference_node", "/controller_select_node", "/pure_pursuit_node", "/fault_monitor_node"
 
     class Seq(Node):
         def __init__(self):
             super().__init__(f"seq_{os.getpid()}")
-            self.cl = {n: AsyncParameterClient(self, n) for n in (REF, SEL, PP, FAULT)}
-            self.status, self.active, self.armed, self.odom = None, None, None, None
+            self.cl = {n: AsyncParameterClient(self, n) for n in (REF, SEL, PP, FAULT, MPC)}
+            self.status, self.active, self.armed, self.odom, self.mpc_cfg = None, None, None, None, None
             self.faults = []                          # (수신 시각, 이유)
             self.t_start = time.time()
             self.create_subscription(String, "/figure8/status", lambda m: setattr(self, "status", json.loads(m.data)), latched)
             self.create_subscription(String, "/ctrl/active", lambda m: setattr(self, "active", json.loads(m.data)), latched)
             self.create_subscription(Bool, "/mpc/armed", lambda m: setattr(self, "armed", bool(m.data)), latched)
             self.create_subscription(String, "/fault_monitor/fault", lambda m: self.faults.append((time.time(), m.data)), latched)
+            self.create_subscription(String, "/torque_mpc/config", lambda m: setattr(self, "mpc_cfg", json.loads(m.data)), latched)
             self.create_subscription(Odometry, "/state_estimator/odom", self.on_odom, 10)
             self.pub_arm = self.create_publisher(Bool, "/mpc/arm", 10)
             self.pub_seq = self.create_publisher(String, "/seq/status", latched)
+            self._Bool = Bool
 
         def on_odom(self, m):
             p, q, tw = m.pose.pose, m.pose.pose.orientation, m.twist.twist
@@ -168,14 +174,28 @@ def run(a):
                 if typ == 0:
                     raise Abort(f"{node} 에 {k} 가 없다")
                 T = Parameter.Type(typ)
-                v = float(v) if T == Parameter.Type.DOUBLE else v
+                if T == Parameter.Type.DOUBLE:
+                    v = float(v)
+                elif T == Parameter.Type.DOUBLE_ARRAY:
+                    v = [float(x) for x in v]
+                elif T == Parameter.Type.INTEGER:
+                    v = int(v)
                 ps.append(Parameter(k, T, v))
             r = self.fut(self.cl[node].set_parameters_atomically(ps)).result
             if not r.successful:
                 raise Abort(f"{node} 거부: {r.reason}")
 
+        def set_mpc(self, values, timeout=3.0):
+            """MPC 실행 중 값 (정지 중이면 바로 적용) → /torque_mpc/config live 에 그 값이 보일 때까지 기다린다."""
+            self.set(MPC, values)
+
+            def same():
+                L = (self.mpc_cfg or {}).get("live") or {}
+                return all(k in L and abs(float(L[k]) - float(v)) < 1e-9 for k, v in values.items() if not isinstance(v, (list, bool)))
+            self.wait(same, timeout, f"MPC 값 적용 확인 ({values})")
+
         def say(self, event, leg=None, **kw):
-            st = {"t": time.time(), "event": event, **({k: leg[k] for k in ("i", "kind", "ctrl", "round", "dir", "data_i")} if leg else {}), **kw}
+            st = {"t": time.time(), "event": event, **({k: leg.get(k) for k in LEG_KEYS} if leg else {}), **kw}
             self.pub_seq.publish(String(data=json.dumps(st, ensure_ascii=False)))
 
         def disarm(self):
@@ -184,7 +204,72 @@ def run(a):
                 self.spin_for(0.05)
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C = KeyboardInterrupt, context 는 살아 있어 /mpc/arm false 를 낼 수 있다
-    s = Seq()
+    return rclpy, Seq()
+
+
+def run_leg(s, leg, tag, vals, settle, mpc=None, groups=None, old_faults=0):
+    """다리 하나: 정지 확인 → 제어기 → (MPC 값) → (노드별 값 묶음) → 기준 값 → 정지 유지 → 무장 → 완주 → 무장 해제. 기준 판 번호를 돌려준다.
+    vals = 기준 노드에 넣을 값 (모양·출발점 …). groups = {노드: {이름: 값}} (tune.py 의 프리셋 적용). mpc = MPC 실행 중 값 (정지 중이라 바로 적용)."""
+    import rclpy
+    from std_msgs.msg import Bool
+    s.wait(lambda: s.armed is False, 5.0, "정지 확인")
+    # 1. 제어기 · MPC 값 · 기준 값
+    if not s.active or s.active.get("active") != leg["ctrl"]:
+        s.set(SEL, {"active": leg["ctrl"]})
+        s.wait(lambda: s.active and s.active.get("active") == leg["ctrl"], 3.0, "제어기 선택 반영")
+    if mpc:
+        s.set_mpc(mpc)
+    for node, v in (groups or {}).items():
+        if v:
+            s.set(node, v)
+    s.set(REF, vals)
+    run_before = s.wait(lambda: s.status and s.status.get("state") == "idle" and s.status, 5.0, "기준 idle")["run"]
+    # 2. 정지 확인
+    t_still = None
+    t_end = time.time() + 20.0
+    while True:
+        rclpy.spin_once(s, timeout_sec=0.05)
+        o = s.odom
+        still = o is not None and time.time() - o[0] < 0.3 and o[2] < 0.03 and o[3] < 0.05
+        t_still = (t_still or time.time()) if still else None
+        if t_still and time.time() - t_still >= settle:
+            break
+        if time.time() > t_end:
+            raise Abort("로봇이 20 s 안에 서지 않음")
+    # 3. 무장
+    print(f"{tag} — 무장")
+    s.say("arm", leg)
+    s.pub_arm.publish(Bool(data=True))
+    s.wait(lambda: s.armed, 3.0, "/mpc/armed true")
+    stv = s.wait(lambda: s.status and s.status.get("run") == run_before + 1 and s.status.get("state") == "running" and s.status,
+                 6.0, "기준 출발 (출발점에서 30 cm · 30° 밖이면 기준 노드가 거부)")
+    limit = float(stv.get("T_total", 60.0)) + max(0.0, float(stv.get("hold_s", 5.0))) + 30.0
+    # 4. 완주 기다림
+    t_end = time.time() + limit
+    while True:
+        rclpy.spin_once(s, timeout_sec=0.05)
+        sv = s.status or {}
+        if sv.get("run") == run_before + 1 and sv.get("state") == "finished":
+            if sv.get("end") != "done":
+                raise Abort(f"기준 중단 ({sv.get('end') or '까닭 모름'}) — abort_error 이탈")
+            break
+        if not s.armed:
+            new = s.faults[old_faults:]
+            raise Abort(f"회차 도중 무장 꺼짐 — {new[-1][1] if new else 'fault 기록 없음 (s · 패드 B 로 사람이 멈춤?)'}")
+        if time.time() > t_end:
+            raise Abort(f"{limit:.0f} s 안에 안 끝남")
+    s.disarm()
+    s.wait(lambda: s.armed is False, 3.0, "/mpc/armed false")
+    s.say("done", leg, run=run_before + 1)
+    print(f"{tag} — 끝 (기준 판 #{run_before + 1})")
+    return run_before + 1
+
+
+def run(a):
+    from amr_mpc.core import ref_config
+    from amr_mpc.body import mpc as mpc_mod
+
+    rclpy, s = ros_node()
     try:
         s.spin_for(1.0)                                  # latched 받기
         old_faults = len(s.faults)
@@ -243,56 +328,12 @@ def run(a):
             if leg["i"] <= a.skip:
                 continue
             tag = f"[{leg['i']}/{len(legs)}] {leg['kind']} {leg['ctrl']} 회차 {leg['round']}" + (f" {leg['dir']}" if leg["dir"] else "")
-            s.wait(lambda: s.armed is False, 5.0, "정지 확인")
-            # 1. 제어기 · 기준 값
-            if not s.active or s.active.get("active") != leg["ctrl"]:
-                s.set(SEL, {"active": leg["ctrl"]})
-                s.wait(lambda: s.active and s.active.get("active") == leg["ctrl"], 3.0, "제어기 선택 반영")
             vals = dict(ROTATE) if leg["kind"] == "return" else {k: base[k] for k in ("shape", *ROTATE)}
             if a.anchor:
                 vals.update(origin_params(leg_origin(leg, A, end)))
             else:
                 vals.update({k: base[k] for k in ("origin_mode", "origin_x", "origin_y", "origin_yaw_deg")})
-            s.set(REF, vals)
-            run_before = s.wait(lambda: s.status and s.status.get("state") == "idle" and s.status, 5.0, "기준 idle")["run"]
-            # 2. 정지 확인
-            t_still = None
-            t_end = time.time() + 20.0
-            while True:
-                rclpy.spin_once(s, timeout_sec=0.05)
-                o = s.odom
-                still = o is not None and time.time() - o[0] < 0.3 and o[2] < 0.03 and o[3] < 0.05
-                t_still = (t_still or time.time()) if still else None
-                if t_still and time.time() - t_still >= a.settle:
-                    break
-                if time.time() > t_end:
-                    raise Abort("로봇이 20 s 안에 서지 않음")
-            # 3. 무장
-            print(f"{tag} — 무장")
-            s.say("arm", leg)
-            s.pub_arm.publish(Bool(data=True))
-            s.wait(lambda: s.armed, 3.0, "/mpc/armed true")
-            stv = s.wait(lambda: s.status and s.status.get("run") == run_before + 1 and s.status.get("state") == "running" and s.status,
-                         6.0, "기준 출발 (출발점에서 30 cm · 30° 밖이면 기준 노드가 거부)")
-            limit = float(stv.get("T_total", 60.0)) + max(0.0, float(stv.get("hold_s", 5.0))) + 30.0
-            # 4. 완주 기다림
-            t_end = time.time() + limit
-            while True:
-                rclpy.spin_once(s, timeout_sec=0.05)
-                sv = s.status or {}
-                if sv.get("run") == run_before + 1 and sv.get("state") == "finished":
-                    if sv.get("end") != "done":
-                        raise Abort(f"기준 중단 ({sv.get('end') or '까닭 모름'}) — abort_error 이탈")
-                    break
-                if not s.armed:
-                    new = s.faults[old_faults:]
-                    raise Abort(f"회차 도중 무장 꺼짐 — {new[-1][1] if new else 'fault 기록 없음 (s · 패드 B 로 사람이 멈춤?)'}")
-                if time.time() > t_end:
-                    raise Abort(f"{limit:.0f} s 안에 안 끝남")
-            s.disarm()
-            s.wait(lambda: s.armed is False, 3.0, "/mpc/armed false")
-            s.say("done", leg, run=run_before + 1)
-            print(f"{tag} — 끝 (기준 판 #{run_before + 1})")
+            run_leg(s, leg, tag, vals, a.settle, old_faults=old_faults)
         s.set(REF, {k: base[k] for k in ("shape", *ROTATE)})        # 마지막에 원래 경로 값으로
         s.say("end")
         print("순서 끝 — 모두 완주")

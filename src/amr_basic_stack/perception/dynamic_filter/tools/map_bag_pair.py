@@ -55,7 +55,10 @@ def main():
     config = output / 'config'
     config.mkdir(exist_ok=args.repeat_off)
     hashes = {}
-    for filename in ('mapping_2d.lua', 'mapping_hq_2d.lua'):
+    profile = 'mapping_hq_laserscan_2d.lua'
+    if args.repeat_off and not (config / profile).exists():
+        profile = 'mapping_hq_2d.lua'
+    for filename in dict.fromkeys(('mapping_2d.lua', 'mapping_hq_2d.lua', profile)):
         source = args.config_dir / filename
         if not args.repeat_off:
             shutil.copyfile(source, config / filename)
@@ -74,7 +77,7 @@ def main():
             raise ValueError('Refusing to overwrite a previous mapping run')
         command = ['/opt/ros/jazzy/lib/cartographer_ros/cartographer_offline_node',
                    '-configuration_directory', str(config),
-                   '-configuration_basenames', 'mapping_hq_2d.lua',
+                   '-configuration_basenames', profile,
                    '-bag_filenames', str(args.input / ('off' if args.repeat_off else variant)),
                    '-save_state_filename', str(stem) + '.pbstream',
                    '--ros-args', '-p', 'use_sim_time:=true']

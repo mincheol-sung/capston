@@ -12,6 +12,7 @@
   /mpc/armed            무장 구간 (판 안에서 멈췄다 이어 가면 무장 구간이 여럿)
   /ctrl/active          controller:=all 에서 고른 제어기 (2026-11-28, controller_select_node) → r["controller"]
   /seq/status           amrseq 다리 (2026-11-28, tools/seq.py) → r["seq"] = {i, kind data|return, ctrl, round, dir, data_i}
+                        amrtune (tools/tune.py) 다리는 kind transit (경로 사이 이동) 도 있고 preset (s1·s2·s3) · cond (MPC 조건 이름) 가 붙는다
   controller:=all 이 아닌 bag 은 r["controller"] = None (그 launch 의 controller 인자 하나 — run_info/args.txt)
 판 n 의 창 = [run_config n 수신 시각, 판 n 이 finished 가 된 시각 | 판 n 이 버려진 시각 | 다음 판 출발 | bag 끝].
 
@@ -103,7 +104,7 @@ def split_runs(ev, t_start, t_end):
                     "mpc": pick["live"] if pick else None, "mpc_launch": pick["launch_only"] if pick else None,
                     "armed": armed_spans(ev, t0, t1),
                     "controller": act[-1]["active"] if act else None,
-                    "seq": {k: seq[-1].get(k) for k in ("i", "kind", "ctrl", "round", "dir", "data_i")} if seq else None})
+                    "seq": {k: seq[-1].get(k) for k in ("i", "kind", "ctrl", "round", "dir", "data_i", "preset", "cond")} if seq else None})
     return out
 
 

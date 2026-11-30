@@ -31,6 +31,9 @@
 #   amrruns bag... [--changes]  bag 하나에 든 여러 판을 나눠 판마다 조건·MPC 값·앞 판과 다른 값 (tools/bag_runs.py). amrcmp 에 --runs 면 판마다 한 줄
 #   amrall3 [인자...]        (2026-11-28) amrall + 세 제어기 다 (controller:=all, MPC friction, 녹화 켬) — 회차마다 controller_select 가 하나만 무장
 #   amrseq  [--n N ...]      (2026-11-28) amrall3 스택에서 mpc → pp → adpp 를 사람 없이 N 바퀴 (기본 6, zigzag 는 복귀 180° 회전). 순서: 배너 → pit s1|s2|s3 → amrseq. tools/seq.py -h
+#   amrtune --cond μ̂:배율:h,…  (2026-11-28 밤) amrall3 스택에서 세 경로 (s1·s2·s3) × MPC 후보를 사람 없이 한 배치 — 경로 사이 이동도 알아서. tools/tune.py -h
+#                            먼저 amrtune --cond … --dry --plot plan.png 로 계획·시간·지도 그림. 기준 출발점 config/tune_anchors.yaml
+#   amrtunerep [bag …]       (2026-11-28 밤) 배치 bag → 다섯 지표 × 세 경로 판정 · 다음 후보 명령 (누적표 analysis/torque_mpc_real/tune/rows.json)
 #   amrhelp                  이 표
 #   예) amrmpc shape:=line seg_distance:=0.4 seg_dir_deg:=45 speed:=0.10 limit_mode:=friction mu_hat:=0.55
 #       amrmove --dirs fwd,back --amps 0.1 --time 0.5
@@ -111,4 +114,6 @@ amrpit()   ( _amr_env && exec ros2 run rqt_reconfigure rqt_reconfigure "$@" )
 amrruns()  ( _amr_env >/dev/null && exec /usr/bin/python3 "$AMR_MPC_DIR/tools/bag_runs.py" "$@" )
 amrall3()  { amrall use_mpc:=true controller:=all limit_mode:=friction bag:=true "$@"; }   # 2026-11-28 세 제어기 (뒤 인자가 이긴다)
 amrseq()   ( _amr_env >/dev/null && exec /usr/bin/python3 "$AMR_MPC_DIR/tools/seq.py" "$@" )   # 2026-11-28 사람 없이 여러 회차
+amrtune()  ( _amr_env >/dev/null && exec /usr/bin/python3 "$AMR_MPC_DIR/tools/tune.py" "$@" )          # 2026-11-28 밤 세 경로 × 후보 자동 배치
+amrtunerep() ( _amr_env >/dev/null && PYTHONNOUSERSITE=1 exec nice -n 19 /usr/bin/python3 "$AMR_MPC_DIR/tools/tune_report.py" "$@" )   # 배치 판정·다음 후보
 amrhelp() { sed -n '6,39p' "$AMR_MPC_DIR/tools/amr_aliases.sh" | sed 's/^# \{0,1\}//'; }

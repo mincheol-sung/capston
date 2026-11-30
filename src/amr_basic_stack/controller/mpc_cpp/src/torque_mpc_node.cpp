@@ -33,7 +33,8 @@
 //   토크 0 은 관성 주행이라 정지가 아니다. 그때 MPC 를 reset() 한다 (명령 이력이 끊기면 d̂ 가 뜻을 잃는다, 1판 09절).
 // 좌표계: 기준열 header.frame_id 와 상태 header.frame_id 가 둘 다 있고 다르면 풀지 않는다 (R5 리뷰 2026-11-13).
 //   예: 기준은 odom, 상태는 map 이면 둘 사이 오프셋만큼 로봇을 끌고 간다.
-// 실행 중 변경 (2026-11-28 pitwall, amr/notes_amr/pitwall_design.md — 사용자 결정): kLiveParams 12 개만 받는다 (rqt_reconfigure · tools/pit.py).
+// 실행 중 변경 (2026-11-28 pitwall, amr/notes_amr/pitwall_design.md — 사용자 결정): kLiveParams 13 개만 받는다 (rqt_reconfigure · tools/pit.py).
+//   2026-11-28 밤: load_com_height (하중 이동 무게중심 높이 h, 0 = 끔) 추가 — 자동 튜닝 (tools/tune.py) 이 판마다 바꾼다.
 //   받기 전에 그 값으로 TorqueMPC·슬립 되먹임 이득을 시험 생성 — 생성자 검사에 걸리면 거부. 나머지 parameter 는 거부 (launch 때만:
 //   Ts·Np·Nc = 추정기 100 Hz·계산 시간, limit_mode·cap_on·linearization = 비교군, safety·hold·topic).
 //   정지 중이면 바로 TorqueMPC 를 새로 만든다 (무장할 때마다 reset() 하므로 기동과 같다 — η̂ 만 시작값으로).
@@ -607,7 +608,7 @@ private:
   };
   static constexpr const char * kLiveParams =
     "W, w_dudt, r_u, q_null, mu_hat, slip_fb_enable, slip_fb_scale, slip_eta_enable, disturbance_enable, "
-    "disturbance_alpha, roller_rr, inertia_z";
+    "disturbance_alpha, roller_rr, inertia_z, load_com_height";
 
   static double in_range(const rclcpp::Parameter & p, double lo, double hi, bool lo_open = false)
   {
@@ -663,6 +664,8 @@ private:
           c.tu.roller_rr = in_range(p, 0.0, 2.0);
         } else if (n == "inertia_z") {
           c.md.inertia_z = in_range(p, 0.0, 0.5, true);
+        } else if (n == "load_com_height") {      // 2026-11-28 밤: 0 = 하중 이동 끔. dynamic_cap·weighted_alloc 은 launch 값 그대로
+          c.tu.load_com_height = in_range(p, 0.0, 0.3);
         } else if (n == "use_sim_time") {
           continue;
         } else {
@@ -734,16 +737,17 @@ private:
 
   static std::string live_json(const LiveCfg & c)
   {
-    char b[768];
+    char b[1024];                    // 2026-11-28 밤 768 → 1024 (load_com_height 추가, %.10g 18 개 최악 ~750)
     const auto & W = c.tu.W;
     std::snprintf(
       b, sizeof(b),
       "{\"W\": [%.10g, %.10g, %.10g, %.10g, %.10g, %.10g], \"w_dudt\": %.10g, \"w_delta_step\": %.10g, \"r_u\": %.10g, "
       "\"q_null\": %.10g, \"mu_hat\": %.10g, \"slip_fb_enable\": %s, \"slip_fb_scale\": %.10g, \"slip_eta_enable\": %s, "
-      "\"disturbance_enable\": %s, \"disturbance_alpha\": %.10g, \"roller_rr\": %.10g, \"inertia_z\": %.10g}",
+      "\"disturbance_enable\": %s, \"disturbance_alpha\": %.10g, \"roller_rr\": %.10g, \"inertia_z\": %.10g, "
+      "\"load_com_height\": %.10g}",
       W(0), W(1), W(2), W(3), W(4), W(5), c.w_dudt, c.tu.w_delta, c.tu.r_u, c.tu.q_null, c.md.mu_hat,
       c.sfb_on ? "true" : "false", c.sd.scale, c.slip_on ? "true" : "false", c.tu.dist_enable ? "true" : "false",
-      c.tu.dist_alpha, c.tu.roller_rr, c.md.inertia_z);
+      c.tu.dist_alpha, c.tu.roller_rr, c.md.inertia_z, c.tu.load_com_height);
     return b;
   }
 

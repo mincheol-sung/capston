@@ -126,6 +126,19 @@ track:
                             #   turn 앞뒤 zigzag_dwell_s 동안 v_c 등속. 0 = 꺾인 채 (꼭짓점에서 속도 방향·헤딩 계단, 11-25 실차 PP·MPC 둘 다 못 따라감)
   zigzag_corner_speed: max  # [m/s] 또는 max. pass 의 꼭짓점 (turn) 속도. max = 경로 전체 C 앞먹임 ≤ max_ff_ratio·부하 예산 안의 최대
                             #   (fig8_limits.zigzag_corner_speed_max, turn_m > 0 만). 10 × 1 m, 30°, turn_m 0.5 → 0.30 m/s
+  # ── 발표 시연 shape:=orbit (2026-11-30, core/orbit.py). 출발 포즈 = 원 중심, 출발 헤딩 = 직진 방향. origin_mode:=robot 과 같이.
+  #   ① 직진 orbit_radius → ② 쉼·제자리 +180° (orbit_rot_s)·쉼 → ③ 공전 1 바퀴 (중심 응시, 몸체 vx 0 · vy −v) 에 이어 공전 1 바퀴 + 자전
+  #   orbit_spin_turns (+1/4) 바퀴 (반시계 — 공전과 같은 방향) → ④ 쉼 · 옆걸음 (몸체 −y) 으로 중심 복귀. 속도·가감속 = 위 speed·accel.
+  #   자전 평탄 ω = v·(1/r + σ_tot/(0.75·2πr)) 라 반지름을 줄이면 같은 speed 에서 ω 가 1/r 로 커진다. ω 상한 1.6 (위 seg_yaw_rate 주석:
+  #   ω ≤ 1.6 에서 추정기 거짓 속도 ≤ 0.1 m/s) 안의 speed (accel 0.4, spin 2):
+  #     r 1.5 · speed 0.50 → ω 1.33, 부하 62 %, C 앞먹임 0.45, 51.9 s  |  r 1.2 · speed 0.45 → ω 1.50, 부하 60 %, 0.46, 46.7 s  (r 1.2 · 0.50 은 ω 1.67)
+  #   ② 돌아섬 최고 ω = 1.5π/orbit_rot_s (3.0 s → 1.57). 공간: 지름 2·(orbit_radius + 0.18) — 1.2 m 면 2.76 m
+  orbit_radius: 1.2         # [m] 원 반지름 = ① 직진·④ 옆걸음 거리. launch 인자 orbit_radius:= 또는 pit·rqt 로 회차마다 바꿀 수 있다
+  orbit_spin_turns: 5.0     # 2026-11-30 사용자 "자전속도 2배" (r 1.2 · speed 0.45: 평탄 ω 1.50 → 3.00, 부하 78 %, C 앞먹임 0.47, ω 1.6 주석 넘음).
+                            # 2 바퀴째 자전 — 중심 응시 자세에 대해 더 도는 바퀴 수 (≥ 0, 끝에 +1/4 바퀴 = 옆걸음 자세)
+  orbit_spin_ramp: 0.25     # 자전 각속도 램프 길이 (한 바퀴 호길이 몫, 앞뒤 각각)
+  orbit_rot_s: 3.0          # [s] ② 제자리 180° 시간 (스무스스텝, 최고 ω = 1.5π / rot_s)
+  orbit_dwell_s: 0.5        # [s] ② 앞뒤·④ 앞 쉼
 
   # 기준열 간격 (R4 리뷰 2026-11-13). MPC·퓨어 퍼슛은 행 사이를 직선으로 보간한다 → 곡선 안쪽으로 줄이 생긴다
   # (현 오차 ≈ v²·dt²/(8R)). 3 × 1.5 m 8자(R_min 0.31 m)에서 최대 보간 오차:

@@ -23,14 +23,28 @@ circ:
 #   mpc       = 새 C (슬립 되먹임 lqr 1.0 + Q 위치 ×4, 2026-11-28 yaml 기본과 같음 — yaml 이 또 바뀌어도 조건이 남게)
 #   쓰는 법:  amrall use_mpc:=true controller:=all limit_mode:=friction bag:=… → 초록 배너 → pit s1 → amrseq
 s1:
-  description: 11-26 S1 circles8 — width 2.0 · 1.0 m/s · accel 1.0 · 교차 완화 0.6 · 1 바퀴 (기준 회차 172646 · 172737 · 172939)
+  # 2026-11-29 사용자 결정: "pit s1 && amrseq 의 기본값을 amrall3 bag:=c8vsweep 에 쓰인 녀석으로 — 추후 보고서 비교 지표는 이 세팅으로".
+  #   = bags/2026-11-29/005911_c8vsweep 18 판의 기준 값 그대로 (옛 s1 대비 width 2.0 → 3.5 · accel 1.0 → 1.5 만 다름). 무게중심 높이 h 는 0 (사용자 결정 "무게중심은 고려하지 않아").
+  #   그 판 출발점 (amrseq 가 잡은 자리): (−0.088, 1.348) m · 19.4° — 같은 자리로 하려면 amrseq --anchor-pose=-0.088,1.348,19.41
+  #   옛 s1 (11-26~11-29 판, width 2.0 · accel 1.0) 은 아래 s1_w2.
+  description: 보고서 비교 기준 circles8 — width 3.5 (원 지름 1.75 m) · 1.0 m/s · accel 1.5 · 교차 완화 0.6 · 1 바퀴 · h 0 (2026-11-29 005911_c8vsweep 과 같음)
+  requires: {controller: all, limit_mode: friction}
+  reference: {shape: circles8, width: 3.5, speed: 1.0, accel: 1.5, laps: 1.0, lap_speeds: [0.0], align_s: 1.5, crossing_blend_m: 0.6,
+              speed_mod_amp: 0.0, speed_mod_cycles: 2.0, speed_mod_phase_deg: 0.0, speed_mod_shape: sin, spin_rate: 1.0,
+              first_turn: left, yaw_mode: tangent, start_delay: 3.0, hold_s: 5.0}
+  pp: {lookahead_time: 0.5, lookahead_min: 0.30, lookahead_max: 0.30, adpp_lookahead_time: 0.5, adpp_lookahead_min: 0.15, adpp_lookahead_max: 0.60}
+  fault: {max_track_error: 0.5}
+  mpc: {W: [80.0, 80.0, 10.0, 2.0, 2.0, 1.0], slip_fb_enable: true, slip_fb_scale: 1.2, mu_hat: 0.60, load_com_height: 0.0}   # μ̂ 0.60 · 배율 1.2 · h 0
+
+s1_w2:
+  description: 옛 s1 (11-26~11-29) circles8 — width 2.0 · 1.0 m/s · accel 1.0 · 교차 완화 0.6 · 1 바퀴 (기준 회차 172646 · 172737 · 172939, 11-28 tune 판)
   requires: {controller: all, limit_mode: friction}
   reference: {shape: circles8, width: 2.0, speed: 1.0, accel: 1.0, laps: 1.0, lap_speeds: [0.0], align_s: 1.5, crossing_blend_m: 0.6,
               speed_mod_amp: 0.0, speed_mod_cycles: 2.0, speed_mod_phase_deg: 0.0, speed_mod_shape: sin, spin_rate: 1.0,
               first_turn: left, yaw_mode: tangent, start_delay: 3.0, hold_s: 5.0}
   pp: {lookahead_time: 0.5, lookahead_min: 0.30, lookahead_max: 0.30, adpp_lookahead_time: 0.5, adpp_lookahead_min: 0.15, adpp_lookahead_max: 0.60}
   fault: {max_track_error: 0.5}
-  mpc: {W: [80.0, 80.0, 10.0, 2.0, 2.0, 1.0], slip_fb_enable: true, slip_fb_scale: 1.2, mu_hat: 0.60}   # 2026-11-28 기본값 (μ̂ 0.60 · 배율 1.2)
+  mpc: {W: [80.0, 80.0, 10.0, 2.0, 2.0, 1.0], slip_fb_enable: true, slip_fb_scale: 1.2, mu_hat: 0.60}   # 2026-11-28 기본값 (μ̂ 0.60 · 배율 1.2), h 는 지금 값 그대로
 
 s2:
   description: S2 zigzag — 직선 5 개 × 2 m · 30° · square · 꼭짓점 통과 0.3 m/s · 최고 = 부하 예산 · accel 1.15 (11-26 기준 회차 200634 는 9 개 × 1 m)

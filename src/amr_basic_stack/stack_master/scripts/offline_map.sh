@@ -25,7 +25,7 @@
 #
 # 하는 일:
 #   1. bag 의 토픽을 cartographer 가 기대하는 이름으로 리맵한 사본을 만든다
-#      (/scan_front_carto->/scan_1, /scan_rear_carto->/scan_2, /camera/imu->/imu).
+#      (실차 /points_{front,rear}_carto -> /points2_{1,2}, /camera/imu -> /imu).
 #      cartographer_offline_node 는 bag 을 직접 읽으므로 --ros-args -r 이 안 먹는다.
 #   2. cartographer_offline_node 로 재매핑 -> .pbstream
 #   3. cartographer_pbstream_to_ros_map 으로 렌더 -> .pgm -> .png, yaml 경로 보정
@@ -60,7 +60,7 @@ done
 [[ -z "$BAG" || -z "$NAME" ]] && { echo "사용: $0 <bag> <맵이름> [lua] [--force] [--no-build]"; exit 2; }
 [[ -d "$BAG" ]] || { echo "bag 디렉터리가 없습니다: $BAG"; exit 1; }
 
-WS="$HOME/2026amr_ws"
+WS="$(cd "$(dirname "$(realpath "$0")")/../../../.." && pwd)"
 CFG="$WS/src/amr_basic_stack/perception/amr_perception_bringup/config"
 MAPS="$WS/src/amr_basic_stack/planner/global_planner/maps"
 OUT="$MAPS/$NAME"
@@ -88,19 +88,36 @@ echo
 
 # ── 1. 토픽 리맵 사본 ────────────────────────────────────────────────────
 echo "1/4  토픽 리맵 사본 생성..."
-python3 - "$BAG" "$TMP/bag" <<'PY'
+python3 - "$BAG" "$TMP/bag" "$LUA" "$TMP" <<'PY'
 import sys
+from pathlib import Path
 from rosbag2_py import (SequentialReader, SequentialWriter, StorageOptions,
                         ConverterOptions, TopicMetadata)
-src, dst = sys.argv[1], sys.argv[2]
-MAP = {'/scan_front_carto': '/scan_1', '/scan_rear_carto': '/scan_2',
-       '/camera/imu': '/imu', '/odom': '/odom',
-       '/tf': '/tf', '/tf_static': '/tf_static'}
+src, dst, lua, tmp = sys.argv[1:]
 r = SequentialReader()
 r.open(StorageOptions(uri=src, storage_id='mcap'), ConverterOptions('cdr', 'cdr'))
 types = {t.name: t.type for t in r.get_all_topics_and_types()}
-missing = [s for s in ('/scan_front_carto', '/scan_rear_carto', '/camera/imu',
-                       '/odom', '/tf_static') if s not in types]
+counts = {t.topic_metadata.name: t.message_count for t in r.get_metadata().topics_with_message_count}
+clouds = {'/points_front_carto': '/points2_1', '/points_rear_carto': '/points2_2'}
+scans = {'/scan_front_carto': '/scan_1', '/scan_rear_carto': '/scan_2'}
+scan_profile = lua in ('mapping_sim_2d.lua', 'localization_sim_2d.lua', 'mapping_hq_laserscan_2d.lua')
+if scan_profile:
+    lidar = scans
+elif any(counts.get(t, 0) for t in clouds):
+    lidar = clouds
+else:
+    lidar = scans
+    # Keep the requested mapping parameters for a historical scan-only bag.
+    Path(tmp, 'bag_input.lua').write_text(
+        f'include "{lua}"\noptions.num_laser_scans = 2\noptions.num_point_clouds = 0\nreturn options\n')
+    print('     LaserScan 기록을 사용합니다. 이 bag에는 SDK 점별 시각이 없습니다.')
+MAP = {**lidar, '/camera/imu': '/imu', '/odom': '/odom', '/tf': '/tf', '/tf_static': '/tf_static'}
+expected = 'sensor_msgs/msg/PointCloud2' if lidar is clouds else 'sensor_msgs/msg/LaserScan'
+missing = [s for s in (*lidar, '/camera/imu', '/tf_static') if not counts.get(s, 0)]
+if lua != 'mapping_imu_scan_2d.lua' and not counts.get('/odom', 0):
+    missing.append('/odom')
+if any(types.get(s, expected) != expected for s in lidar):
+    sys.exit(f"  LiDAR 입력은 {expected} 타입이어야 합니다.")
 if missing:
     sys.exit(f"  bag 에 없는 필수 토픽: {', '.join(missing)}\n"
              "  매핑 중에 capture.sh 로 담은 bag 이 맞는지 확인하세요.")
@@ -118,6 +135,12 @@ while r.has_next():
 del w
 print(f"     {n} msgs")
 PY
+
+if [[ -f "$TMP/bag_input.lua" ]]; then
+  ln -s "$CFG"/*.lua "$TMP/"
+  CFG="$TMP"
+  LUA="bag_input.lua"
+fi
 
 # ── 2. 오프라인 재매핑 ───────────────────────────────────────────────────
 echo "2/4  cartographer_offline_node 재매핑 (bag 길이의 0.3~0.7 배 걸립니다)..."
@@ -137,7 +160,7 @@ if [[ $rc -ne 0 || ! -s "$TMP/$NAME.pbstream" ]]; then
 fi
 # constraint score 히스토그램의 마지막 요약 줄이 품질 지표다.
 echo -n "     constraint: "
-grep -oE "Count: [0-9]+  Min: [0-9.]+  Max: [0-9.]+  Mean: [0-9.]+" "$TMP/offline.log" | tail -1
+grep -oE 'Count: [0-9]+(  Min: [0-9.]+  Max: [0-9.]+  Mean: [0-9.]+)?' "$TMP/offline.log" | tail -1 || echo '통계 없음'
 
 # ── 3. 렌더 ──────────────────────────────────────────────────────────────
 echo "3/4  점유격자 렌더링..."

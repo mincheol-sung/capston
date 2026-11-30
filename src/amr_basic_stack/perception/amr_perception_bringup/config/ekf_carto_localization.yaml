@@ -11,6 +11,8 @@ ekf_carto:
   ros__parameters:
     frequency: 50.0             # 주행 제어에 쓰이므로 매핑(20)보다 높게
     sensor_timeout: 0.2
+    smooth_lagged_data: true
+    history_length: 0.6
     two_d_mode: true
     publish_tf: true
     publish_acceleration: false

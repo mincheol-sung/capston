@@ -1,0 +1,2 @@
+v05|shape:=orbit origin_mode:=robot speed:=0.5 accel:=0.4
+v06|shape:=orbit origin_mode:=robot speed:=0.6 accel:=0.4

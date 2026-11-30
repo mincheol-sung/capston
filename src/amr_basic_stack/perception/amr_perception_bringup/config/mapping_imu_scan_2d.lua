@@ -3,7 +3,7 @@
 --
 -- mapping_2d.lua 의 스캔 매칭·IMU·포즈그래프 튜닝은 그대로 재사용하되,
 -- Cartographer 입력에서 /odom 을 완전히 제외한다. 따라서 이 모드의 trajectory는
---   /scan_front_carto, /scan_rear_carto
+--   /points_front_carto, /points_rear_carto
 --               : timing을 보존하고 자기관측 섹터만 가린 전/후방 RPLIDAR S2
 --   /camera/imu : D455 원본 IMU (camera_imu_optical_frame)
 -- 두 센서만으로 추정된다.

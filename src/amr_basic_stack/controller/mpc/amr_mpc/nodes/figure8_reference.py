@@ -182,6 +182,9 @@ class Figure8ReferenceNode(Node):
             ("zigzag_corner", "stop"), ("zigzag_corner_speed", 0.3),   # 2026-11-25 pass = 꼭짓점에서 서지 않고 zigzag_corner_speed 로 지남
             ("zigzag_turn_m", 0.5),                   # pass: 꼭짓점 앞뒤 이 거리를 cubic spiral 로 깎음, 0 = 꺾인 채 (core/zigzag.py)
             ("zigzag_reverse", True),                 # tangent: True = 홀수 직선 후진 (꼭짓점 회전 사이각) | False = 늘 전진 (꼭짓점 180° − 사이각 회전), 2026-11-24 (10)
+            # 발표 시연 (2026-11-30, core/orbit.py). shape:=orbit — 출발 포즈 = 원 중심. 직진 r → 제자리 180° → 공전 1 바퀴 (중심 응시)
+            #   → 이어서 공전 1 바퀴 + 자전 orbit_spin_turns (+1/4) 바퀴 → 옆걸음으로 중심 복귀. 속도·가감속은 공용 speed·accel. yaw_mode 안 씀
+            ("orbit_radius", 1.2), ("orbit_spin_turns", 5.0), ("orbit_spin_ramp", 0.25), ("orbit_rot_s", 3.0), ("orbit_dwell_s", 0.5),
         ])
         g = lambda n: self.get_parameter(n).value
         self.dt, self.T, self.frame = float(g("dt")), int(g("horizon_steps")), str(g("frame_id"))
@@ -534,6 +537,15 @@ class Figure8ReferenceNode(Node):
                 f"  직선별: {legs}{' …' if p.n > 4 else ''}\n"
                 f"  시간  대기 {self.delay:.1f} s + 주행 {p.T_path:.1f} s{f' + 정렬 {p.T_align:.1f} s' if p.T_align > 0.0 else ''}"
                 f"{'' if self.hold < 0 else f' + 유지 {self.hold:.1f} s'}   "
+                f"부하 {run/V_LIMIT*100:.0f} % (예산 {budget*100:.0f} %, V_LIMIT {V_LIMIT:.2f} m/s)")
+            return
+        if self.shape == "orbit":                     # 2026-11-30 발표 시연
+            ph = "  ".join(f"[{n}] {a:.1f}→{b:.1f} s" for n, a, b in p.phase_summary())
+            self.get_logger().info(
+                f"orbit 반지름 {p.r:.2f} m, 순항 {p.V:.2f} m/s (공전 ω {p.V / p.r:.2f} rad/s), 가감속 {p.A:.2f} m/s², "
+                f"2 바퀴째 자전 {p.spin_turns:g}+1/4 바퀴 (평탄 ω {p.V * (1 / p.r + p.c):.2f} rad/s), 돌아섬 180° {p.rot:.1f} s\n"
+                f"  {ph}\n"
+                f"  시간  대기 {self.delay:.1f} s + 기준 {p.T_total:.1f} s{'' if self.hold < 0 else f' + 유지 {self.hold:.1f} s'}   "
                 f"부하 {run/V_LIMIT*100:.0f} % (예산 {budget*100:.0f} %, V_LIMIT {V_LIMIT:.2f} m/s)")
             return
         if self.shape == "polyline":                  # 2026-11-25

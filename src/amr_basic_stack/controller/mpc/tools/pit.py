@@ -40,7 +40,8 @@ PP_NODE, FAULT_NODE, SEL_NODE = "/pure_pursuit_node", "/fault_monitor_node", "/c
 PP_LIVE = ("lookahead_time", "lookahead_min", "lookahead_max", "adpp_lookahead_time", "adpp_lookahead_min", "adpp_lookahead_max")
 FAULT_LIVE, SEL_LIVE = ("max_track_error",), ("active",)
 MPC_LIVE = ("W", "w_dudt", "r_u", "q_null", "mu_hat", "slip_fb_enable", "slip_fb_scale", "slip_eta_enable",
-            "disturbance_enable", "disturbance_alpha", "roller_rr", "inertia_z")   # torque_mpc_node.cpp kLiveParams
+            "disturbance_enable", "disturbance_alpha", "roller_rr", "inertia_z",
+            "load_com_height")   # torque_mpc_node.cpp kLiveParams (2026-11-28 밤 load_com_height 추가)
 LATCHED = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -184,7 +185,8 @@ def show(pit):
         L, F = c["live"], c["launch_only"]
         print(f"MPC: W {L['W']} w_dudt {L['w_dudt']:g} r_u {L['r_u']:g} q_null {L['q_null']:g} mu_hat {L['mu_hat']:g} "
               f"slip_fb {'켬' if L['slip_fb_enable'] else '끔'} ×{L['slip_fb_scale']:g} slip_eta {'켬' if L['slip_eta_enable'] else '끔'} "
-              f"외란 {'켬' if L['disturbance_enable'] else '끔'} α {L['disturbance_alpha']:g} roller {L['roller_rr']:g} I_z {L['inertia_z']:g}")
+              f"외란 {'켬' if L['disturbance_enable'] else '끔'} α {L['disturbance_alpha']:g} roller {L['roller_rr']:g} I_z {L['inertia_z']:g}"
+              + (f" h {L['load_com_height']:g}" if 'load_com_height' in L else ""))
         print(f"  launch 때 값: limit_mode {F['limit_mode']}, Ts {F['Ts']:g}, Np {F['Np']}, Nc {F['Nc']}, cap_on {F['cap_on']}, "
               f"velocity_source {F['velocity_source']}")
         if c["pending"]:

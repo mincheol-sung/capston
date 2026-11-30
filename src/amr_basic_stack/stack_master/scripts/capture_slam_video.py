@@ -124,13 +124,16 @@ def main():
     parser.add_argument('--bag', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--config-dir', type=Path, required=True)
-    parser.add_argument('--config', default='mapping_hq_2d.lua')
+    parser.add_argument('--config', help='Override the profile selected for the prepared bag')
     parser.add_argument('--timeout', type=float, default=600)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / 'maps').mkdir(exist_ok=True)
     metadata_path = args.output / 'metadata.json'
     metadata = json.loads(metadata_path.read_text())
+    if not args.config:
+        args.config = ('mapping_hq_laserscan_2d.lua' if '/scan_1' in metadata['topic_counts']
+                       else metadata['config'])
     tracking = metadata.get('tracking_frame', 'camera_imu_optical_frame')
     tracking_to_base = static_transform(metadata['static_transforms'], tracking,
                                        'base_footprint')

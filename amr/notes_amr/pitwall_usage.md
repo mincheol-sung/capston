@@ -89,7 +89,7 @@ ros2 run rqt_reconfigure rqt_reconfigure
 | 노드 | 실행 중 바꿀 수 있음 | launch 때만 |
 |---|---|---|
 | `figure8_reference_node` | 모양·크기·속도·가속·랩·꼭짓점·지그재그·출발점 방식 등 `core/ref_config.py` `LIVE` (shape, width, height, speed, accel, laps, yaw_mode, align_s, square_*, poly_path, zigzag_*, seg_*, speed_mod_*, origin_*, start_delay, hold_s …) | `dt`·`horizon_steps`·`rate_hz` (MPC 기준열 격자), `load_budget`·`max_wheel_rad_per_sec`·`abort_error` (안전 문턱), `path_follow_lead_s`, topic·frame |
-| `torque_mpc_node` | `W`, `w_dudt`, `r_u`, `q_null`, `mu_hat`, `slip_fb_enable`, `slip_fb_scale`, `slip_eta_enable`, `disturbance_enable`, `disturbance_alpha`, `roller_rr`, `inertia_z` | `Ts`·`Np`·`Nc` (추정기 100 Hz·계산 시간), `limit_mode`·`cap_on`·`linearization` (비교군), 그 밖 전부 |
+| `torque_mpc_node` | `W`, `w_dudt`, `r_u`, `q_null`, `mu_hat`, `slip_fb_enable`, `slip_fb_scale`, `slip_eta_enable`, `disturbance_enable`, `disturbance_alpha`, `roller_rr`, `inertia_z`, `load_com_height` (2026-11-28 밤, 0 = 하중 이동 끔) | `Ts`·`Np`·`Nc` (추정기 100 Hz·계산 시간), `limit_mode`·`cap_on`·`linearization` (비교군), 그 밖 전부 |
 
 `speed:=max`·`accel:=max` 는 launch 가 숫자로 바꿔 넘기는 것이라 실행 중에는 숫자로 준다.
 
@@ -153,7 +153,8 @@ amrall3 bag:=seq_s1        # = amrall use_mpc:=true controller:=all limit_mode:=
 1. 초록 배너 ("측위 맞추기 끝: 맞음") 를 본다. 로봇을 출발점에 둔다 (그 자리 = 출발점 A).
 2. 다른 터미널에서 경로 조건 → 순서:
 ```bash
-pit s1                     # 11-26 S1 circles8 (기준·PP 룩어헤드·fault 한계·MPC 값). s2 = zigzag, s3 = polyline
+pit s1                     # 2026-11-29 부터 보고서 비교 기준 circles8 (width 3.5 · 1.0 m/s · accel 1.5 · h 0, = 005911_c8vsweep). 옛 s1 (width 2.0) = s1_w2.
+                           #   기준·PP 룩어헤드·fault 한계·MPC 값을 같이 넣는다. s2 = zigzag, s3 = polyline
 amrseq                     # mpc → pp → adpp × 6 (세 경로 모두, zigzag 는 회차마다 180° 복귀 회전 — fwd·rev 3:3). --n 5 로 줄일 수 있다. --dry 로 할 일만
 ```
 3. 끝나면 다음 경로: `pit s2` → `amrseq` (launch 를 다시 켜지 않는다. bag 하나에 다 들어간다).
@@ -171,3 +172,40 @@ amrseq                     # mpc → pp → adpp × 6 (세 경로 모두, zigzag
 시뮬 확인 (2026-11-28, 도메인 87): s2 zigzag 6 다리 (data 3 + 복귀 3) · s1 circles8 3 회차 모두 완주, 회차 도중 `/mpc/arm false` → 순서 중단·재무장 없음.
 bag 대조 10 판: `torque_output` 명령 전부 고른 제어기 토픽에서 (다른 쪽 0 개), 고르지 않은 묶음 무장 true 0 번, PP L_d — zigzag pp·adpp 0.10~0.20 m, circles8 pp 0.30 고정 · adpp 0.15~0.50 m.
 실차는 미확인.
+
+## 세 경로 자동 튜닝 (2026-11-28 밤, `amrtune` + `amrtunerep`)
+
+사용자 요청 (2026-11-28 밤): "후보군 변형 조금씩 해가면서 … PP 랑 adpp 보다 모든 면에서 우세한 8circle, zigzag, poly 에서의 muhat 과 lqr gain 값 찾을건데 … 사람이 손으로 옮기지 않고도".
+반드시 이길 지표 (사용자 결정): 위치 RMS · 위치 최대 · 헤딩 RMS · 큰 슬립 % (|λ̃| > 0.5) · 중간 슬립 % (|λ̃| > 0.25), 세 경로 모두.
+훑는 값: μ̂ (`mu_hat`) · 슬립 되먹임 LQR 배율 (`slip_fb_scale`) · 무게중심 높이 h (`load_com_height`, 이것 때문에 MPC 노드에서 실행 중 값으로 넣었다).
+
+```
+amrtune --cond A,B,C ─▶ [처음 이동: 지금 자리 → s1 출발점]
+   s1 circles8 : 후보마다 2 판 (회차마다 순서 한 칸 돌림) + PP 1 + ADPP 1          ─▶ 이동 (line 0.3 m/s → rotate)
+   s2 zigzag   : 후보마다 fwd·rev 짝 + PP fwd · ADPP rev, data 뒤마다 180° 복귀     ─▶ 이동
+   s3 polyline : s1 과 같은 꼴                                                     ─▶ 이동 (s1 출발점으로, 다음 배치 바로)
+amrtunerep <bag> ─▶ 누적표 (analysis/torque_mpc_real/tune/rows.json) ─▶ 15 칸 판정 · 감시 판 흔들림 · 다음 후보 + amrtune 명령
+```
+
+### 실차 순서
+
+```bash
+amrall3 bag:=tune1         # max_com_height · mpc_com_height 는 주지 않는다 (기준 부하 예산을 PP·ADPP 기준 판과 같게, h 는 amrtune 이 판마다 넣는다)
+```
+1. 초록 배너. 로봇은 s1 출발점 근처 (3 m 안, `--max-approach`) 아무 데나.
+2. 계획 확인 (ROS 없이, 로봇이 도는 중에도 됨): `amrtune --cond 0.60:1.2:0,0.60:1.2:0.15,0.60:1.2:0.10 --dry --plot plan.png`
+   — 다리 목록 · 예상 시간 (후보 3 · 2 회차 · 세 경로 ≈ 12 분) · 지도 위 경로와 이동 직선. **처음 한 번은 이동 직선 위에 물건이 없는지 눈으로 확인.**
+3. `amrtune --cond 0.60:1.2:0,0.60:1.2:0.15,0.60:1.2:0.10` — 값 검사 (후보 · 프리셋을 노드에 넣어 보고 거부면 움직이기 전에 멈춤) → 5 s 뒤 시작.
+4. 끝나면 (로봇은 s1 출발점) 분석: `amrtunerep bags/<날짜>/<bag>` → 출력 끝의 "다음 배치: amrtune --cond …" 를 그대로.
+   launch 를 다시 켤 필요 없다 (한 bag 에 배치 여럿 — 판별 조건은 /seq/status · /torque_mpc/config 에 남는다).
+5. 중단되면 출력대로 `--skip <마지막으로 끝난 다리 번호>` — 지금 자리에서 다음 다리 출발점까지 알아서 간다.
+
+| 무엇 | 동작 |
+|---|---|
+| 후보 `--cond` | `μ̂:배율:h` 를 쉼표로. 첫째 후보 값으로 이동 다리를 돌고, 끝나면 그 값으로 둔다 (대조군을 첫째로) |
+| 출발점 | `config/tune_anchors.yaml` (220501 의 세 출발점, 지도 좌표). 고칠 때 로봇을 놓고 `amrtune --print-pose`. 시뮬은 `--from-here` (첫 출발점 = 지금 자리로 강체 이동) |
+| 이동 | 앞 출발점 → 다음 출발점 직선 (`line`, 몸체 방향, 헤딩 그대로, 0.3 m/s · 0.5 m/s²) → 제자리 회전 (`rotate` 0.8 rad/s). 제어기 MPC. hold 1 s |
+| 감시 판 | 경로마다 PP · ADPP 1 판 (`--sentinels`). `amrtunerep` 가 누적 기준선 ± 2σ 밖이면 ⚠ (그날 바닥 · 배터리 · 온도) |
+| 판정 | 칸 = 후보 평균 / min(PP 평균, ADPP 평균) — 1 보다 작으면 ✓. J = 가장 나쁜 칸. 15 칸 ✓ · 경로마다 6 판이면 멈춤 |
+| 다음 후보 | 지금 최고 (J 최소) + 이웃 둘 (μ̂ ±0.05 · 배율 ±0.1 · h ±0.03, h ≤ 0.2). 세 경로가 다 있는 후보 8 개 이상이면 경로 · 지표마다 2 차 대각 ridge 회귀로 이웃 J 예측 |
+| 지표 | `tools/tune_metrics.py` = 11-28 분석 `seq_s1.py` 그대로 (232735 4 판 재계산 차 0) |

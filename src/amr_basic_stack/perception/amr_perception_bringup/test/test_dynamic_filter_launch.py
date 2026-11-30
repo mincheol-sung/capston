@@ -195,10 +195,11 @@ def test_cartographer_tracked_cluster_config_has_native_sensor_identity(expand):
 
 
 @pytest.mark.parametrize('enabled', ['true', 'false'])
-def test_real_localization_timed_cloud_routes(expand, tmp_path, enabled):
+@pytest.mark.parametrize('mode', ['localization', 'mapping', 'mapping_imu_scan', 'slam'])
+def test_real_timed_cloud_routes(expand, tmp_path, enabled, mode):
     pbstream = tmp_path / 'frozen.pbstream'
     pbstream.touch()
-    nodes, _ = expand(LAUNCH / 'cartographer.launch.py', mode='localization',
+    nodes, _ = expand(LAUNCH / 'cartographer.launch.py', mode=mode,
                       use_dynamic_filter=enabled, pbstream=str(pbstream))
     remaps = nodes['cartographer_node']['remappings']
     for i, side in enumerate(('front', 'rear'), 1):
@@ -210,3 +211,12 @@ def test_real_localization_timed_cloud_routes(expand, tmp_path, enabled):
             assert remaps[f'points2_{i}'] == f'/points_{side}_static'
         else:
             assert remaps[f'points2_{i}'] == source
+
+
+@pytest.mark.parametrize('profile', ['mapping_sim_2d.lua', 'mapping_hq_laserscan_2d.lua'])
+def test_scan_only_mapping_uses_filtered_scans(expand, profile):
+    nodes, _ = expand(LAUNCH / 'cartographer.launch.py', mode='mapping',
+                      lua_basename=profile, use_dynamic_filter='true')
+    for i, side in enumerate(('front', 'rear'), 1):
+        assert f'masked_timed_cloud_{side}' not in nodes
+        assert nodes['cartographer_node']['remappings'][f'scan_{i}'] == f'/scan_{side}_static'

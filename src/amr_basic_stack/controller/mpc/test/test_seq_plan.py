@@ -87,7 +87,7 @@ def test_presets_pass_budget_and_use_known_names(name):
                             "adpp_lookahead_time", "adpp_lookahead_min", "adpp_lookahead_max"}
     assert set(p["fault"]) == {"max_track_error"}
     assert set(p["mpc"]) <= {"W", "w_dudt", "r_u", "q_null", "mu_hat", "slip_fb_enable", "slip_fb_scale", "slip_eta_enable",
-                             "disturbance_enable", "disturbance_alpha", "roller_rr", "inertia_z"}
+                             "disturbance_enable", "disturbance_alpha", "roller_rr", "inertia_z", "load_com_height"}
 
 
 @pytest.mark.parametrize("n, same_floor", [(5, True), (3, True), (4, False)])

@@ -17,7 +17,7 @@
 #       점군. 영상 압축 토픽을 구독하면 카메라 노드가 압축하느라 CPU 를 쓴다.
 #     · Cartographer 표시용 /trajectory_node_list · /landmark_poses_list · /constraint_list (RViz 마커). 저장 지도의 노드 전체를
 #       약 33 Hz 로 다시 보내 bag 의 약 60 % 였다 (2026-11-16 142932: 396 MiB 중 240 MiB, 135202: 1.3 GiB 중 821 MiB).
-#   예상 크기: 약 2 MB/s.
+#   LiDAR의 /points_{front,rear}_{timed,carto}도 기록해 점별 시각을 재생할 수 있다.
 #
 # 같은 폴더 run_info/ (끝날 때 옮긴다 — bag 에는 파라미터·코드·시스템 상태가 안 들어간다):
 #   args.txt              시작 시각, 출력, ROS_DOMAIN_ID·peers, 두 번째 인자(launch 인자 등)
@@ -45,7 +45,8 @@ if [ -e "$OUT" ]; then
 fi
 if [ -n "${RECORD_ALL_DRYRUN:-}" ]; then echo "$OUT"; exit 0; fi
 mkdir -p "$(dirname "$OUT")"
-EXCLUDE='(.*/(image_raw|image_rect_raw|image|points)(/.*)?)|(/(trajectory_node_list|landmark_poses_list|constraint_list))'
+# rosbag2는 regex 부분 일치를 사용한다. /points_front_carto 등 LiDAR 입력은 보존한다.
+EXCLUDE='(.*/(image_raw|image_rect_raw|image|points)(/.*)?)$|(/(trajectory_node_list|landmark_poses_list|constraint_list))'
 CAN="${RECORD_ALL_CAN:-can0}"
 TMP="${OUT}.run_info.tmp"                 # 녹화기가 OUT 을 직접 만들어야 해서(있으면 거부) 끝날 때 OUT/run_info 로 옮긴다
 mkdir -p "$TMP/params"

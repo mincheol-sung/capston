@@ -87,6 +87,9 @@ def main():
     os.environ['ROS_DOMAIN_ID'] = '198'
     root = Path(tempfile.mkdtemp(prefix='dynamic-filter-routes-'))
     os.environ['ROS_LOG_DIR'] = str(root / 'ros-logs')
+    # The synthetic scans below have known acquisition order and uniform intervals.
+    config = root / 'synthetic_scan.yaml'
+    config.write_text('/**:\n  ros__parameters:\n    scan_timing_mode: ros\n')
     rclpy.init(domain_id=198)
     node = rclpy.create_node('dynamic_filter_route_check')
     try:
@@ -95,6 +98,7 @@ def main():
                 process = subprocess.Popen([
                     'ros2', 'launch', 'amr_perception_bringup', 'cartographer.launch.py',
                     'mode:=mapping', f'use_dynamic_filter:={enabled}', 'use_sim_time:=true',
+                    f'dynamic_filter_config:={config}',
                     'odom_topic:=/odometry/filtered',
                     f'maps_dir:={root / "maps"}',
                 ], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -108,18 +112,20 @@ def main():
                         last = {
                             topic: [endpoint.node_name for endpoint in
                                     node.get_subscriptions_info_by_topic(topic)]
-                            for topic in ('/scan_front_carto', '/scan_rear_carto',
-                                          '/scan_front_static', '/scan_rear_static')}
+                            for side in ('front', 'rear')
+                            for topic in (f'/scan_{side}_carto', f'/points_{side}_carto',
+                                          f'/points_{side}_static')}
                         good = True
                         for side in ('front', 'rear'):
-                            source, target = f'/scan_{side}_carto', f'/scan_{side}_static'
+                            source, target = f'/points_{side}_carto', f'/points_{side}_static'
                             if enabled == 'true':
-                                good &= f'dynamic_filter_{side}' in last[source]
+                                good &= f'dynamic_filter_{side}' in last[f'/scan_{side}_carto']
+                                good &= f'masked_timed_cloud_{side}' in last[source]
                                 good &= 'cartographer_node' in last[target]
                                 good &= 'cartographer_node' not in last[source]
                                 publishers = node.get_publishers_info_by_topic(target)
                                 good &= [p.node_name for p in publishers] == [
-                                    f'dynamic_filter_{side}']
+                                    f'masked_timed_cloud_{side}']
                             else:
                                 good &= 'cartographer_node' in last[source]
                                 good &= not last[target]

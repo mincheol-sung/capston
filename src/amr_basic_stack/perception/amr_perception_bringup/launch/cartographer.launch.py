@@ -33,8 +33,8 @@ cartographer 자체는 TF 를 발행하지 않는다(lua 의 publish_to_tf = fal
 
 전제
   full_system 또는 bringup 이 실행 중이어야 한다
-  (실차 측위는 /points_front_carto, /points_rear_carto,
-   매핑·Isaac은 /scan_front_carto, /scan_rear_carto. /odom, /camera/imu,
+  (실차는 /points_front_carto, /points_rear_carto,
+   Isaac은 /scan_front_carto, /scan_rear_carto. /odom, /camera/imu,
    odom->base_footprint TF).
   slam_toolbox(slam.launch.py) 와 semantic_slam stub 은 /map 이 겹치므로 끌 것.
 
@@ -124,7 +124,8 @@ def launch_setup(context, *args, **kwargs):
                 remappings=[('scan_in', source), ('scan_out', target)],
             ))
         scan_front, scan_rear = outputs
-        if mode == 'localization' and lua_basename != 'localization_sim_2d.lua':
+        if lua_basename not in ('localization_sim_2d.lua', 'mapping_sim_2d.lua',
+                                'mapping_hq_laserscan_2d.lua'):
             static_clouds = ['/points_front_static', '/points_rear_static']
             if any('/' + topic.lstrip('/') in static_clouds for topic in points_topics):
                 raise RuntimeError('Dynamic filter source topics must differ from static outputs')
@@ -168,7 +169,7 @@ def launch_setup(context, *args, **kwargs):
             output='screen',
             parameters=[{'use_sim_time': use_sim_time}],
             arguments=carto_args,
-            # Lua selects the cloud pair for real localization and the scan pair for mapping/Isaac.
+            # Lua selects the cloud pair for live hardware and the scan pair for Isaac or legacy bags.
             remappings=[
                 ('scan_1', scan_front),
                 ('scan_2', scan_rear),

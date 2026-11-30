@@ -11,6 +11,7 @@
 import math
 
 from amr_mpc.core.figure8 import Figure8
+from amr_mpc.core.orbit import Orbit
 from amr_mpc.core.polyline import Polyline
 from amr_mpc.core.segment import Segment
 from amr_mpc.core.square import Square
@@ -27,6 +28,7 @@ LIVE = (
     "square_dwell_s", "poly_path",
     "zigzag_n", "zigzag_length", "zigzag_angle_deg", "zigzag_profile", "zigzag_rot_s", "zigzag_dwell_s", "zigzag_corner",
     "zigzag_corner_speed", "zigzag_turn_m", "zigzag_reverse",
+    "orbit_radius", "orbit_spin_turns", "orbit_spin_ramp", "orbit_rot_s", "orbit_dwell_s",
 )
 
 # rqt_reconfigure 슬라이더 범위 (구현 선택 — 실차에서 쓴 값보다 넓게). 부하 예산이 실제 한계다. step 0 = 제약 없음
@@ -39,13 +41,16 @@ UI_RANGES = {
     "square_yaw_blend": (0.0, 2.0), "square_rot_s": (0.2, 5.0), "square_dwell_s": (0.0, 3.0),
     "seg_distance": (0.05, 5.0), "zigzag_n": (1, 20), "zigzag_length": (0.2, 5.0), "zigzag_angle_deg": (-170.0, 170.0),
     "zigzag_corner_speed": (0.0, 1.5), "zigzag_turn_m": (0.0, 2.5), "zigzag_rot_s": (0.1, 5.0),
+    "orbit_radius": (0.3, 3.0), "orbit_spin_turns": (0.0, 6.0), "orbit_spin_ramp": (0.05, 0.5), "orbit_rot_s": (0.5, 8.0),
+    "orbit_dwell_s": (0.0, 3.0),
 }
-UI_NOTES = {"square_v_max": "0 = 부하 예산 최고 (load_budget·V_LIMIT)", "hold_s": "음수 = 끝까지 유지",
+UI_NOTES = {"orbit_spin_turns": "2 바퀴째 자전 — 중심 응시 자세에 대해 더 도는 바퀴 수 (끝에 +1/4 바퀴 더, 옆걸음 자세)",
+            "square_v_max": "0 = 부하 예산 최고 (load_budget·V_LIMIT)", "hold_s": "음수 = 끝까지 유지",
             "speed": "zigzag 에서는 직선 최고 속도 상한, 0 = 부하 예산 최고", "poly_path": "R1,L1,… = 오른쪽/왼쪽 90° 돌고 그 길이 [m]",
-            "shape": "figure8 | circles8 | line | rotate | square | zigzag | polyline", "yaw_mode": "tangent | fixed | spin",
+            "shape": "figure8 | circles8 | line | rotate | square | zigzag | polyline | orbit", "yaw_mode": "tangent | fixed | spin",
             "first_turn": "figure8·circles8 첫 회전 방향 left | right (right = 출발 헤딩 축에 대해 거울, 오른쪽 원부터)"}
 
-CHOICES = {"shape": ("figure8", "circles8", "line", "rotate", "square", "zigzag", "polyline"),
+CHOICES = {"shape": ("figure8", "circles8", "line", "rotate", "square", "zigzag", "polyline", "orbit"),
            "yaw_mode": ("tangent", "fixed", "spin"), "origin_mode": ("robot", "fixed"),
            "square_corner_mode": ("pass", "stop"), "speed_mod_shape": ("sin", "square"), "first_turn": ("left", "right"),
            "zigzag_profile": ("sine", "square"), "zigzag_corner": ("stop", "pass")}
@@ -66,6 +71,7 @@ RELEVANT = {
     "zigzag": ("zigzag_n", "zigzag_length", "zigzag_angle_deg", "zigzag_profile", "zigzag_rot_s", "zigzag_dwell_s",
                "zigzag_corner", "zigzag_corner_speed", "zigzag_turn_m", "zigzag_reverse", "speed", "accel", "spin_rate",
                "align_s"),
+    "orbit": ("orbit_radius", "speed", "accel", "orbit_spin_turns", "orbit_spin_ramp", "orbit_rot_s", "orbit_dwell_s"),
 }
 
 
@@ -115,8 +121,11 @@ def make_path(cfg, v_limit, budget):
                       spin_rate=float(g("spin_rate")), align_s=float(g("align_s")), reverse=bool(g("zigzag_reverse")),
                       corner_mode=str(g("zigzag_corner")).strip().lower(), corner_speed=float(g("zigzag_corner_speed")),
                       turn_m=float(g("zigzag_turn_m")))
+    if shape == "orbit":                          # 2026-11-30 발표 시연 (core/orbit.py) — yaw_mode 는 안 쓴다
+        return Orbit(radius=g("orbit_radius"), speed=g("speed"), accel=g("accel"), spin_turns=g("orbit_spin_turns"),
+                     spin_ramp=g("orbit_spin_ramp"), rot_s=g("orbit_rot_s"), dwell_s=g("orbit_dwell_s"))
     if shape not in ("figure8", "circles8"):
-        raise ValueError(f"shape={shape!r} — figure8 | circles8 | line | rotate | square | zigzag | polyline")
+        raise ValueError(f"shape={shape!r} — figure8 | circles8 | line | rotate | square | zigzag | polyline | orbit")
     return Figure8(width=g("width"), height=g("height"), speed=g("speed"),
                    accel=g("accel"), laps=g("laps"), yaw_mode=str(g("yaw_mode")),
                    align_s=g("align_s"),
@@ -141,6 +150,8 @@ def check_load(path, cfg, v_limit, budget, k_geom):
         raise ValueError(
             f"정사각형 기준 부하 {run:.3f} > 예산 {cap:.3f} ({budget*100:.0f} % of {v_limit:.2f}). "
             f"square_v_max 를 낮추거나 (tangent 면) square_yaw_blend 를 늘려라 — 꼭짓점 헤딩 회전이 부하에 더해진다.")
+    if run > cap and shape == "orbit":
+        raise ValueError(f"orbit 기준 부하 {run:.3f} > 예산 {cap:.3f}. speed 나 orbit_spin_turns 를 낮추거나 orbit_rot_s 를 늘려라.")
     if run > cap:                                 # 주행 부하는 speed 에 선형
         raise ValueError(
             f"기준 부하 {run:.3f} > 예산 {cap:.3f} ({budget*100:.0f} % of {v_limit:.2f}). "

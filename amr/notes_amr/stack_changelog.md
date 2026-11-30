@@ -61,6 +61,46 @@ mkdir -p ~/restore && tar -xzf ~/Documents/amr_ws/stack_baseline/2026-11-10_1924
 
 ## 변경 기록
 
+### 2026-11-29 (1) — `pit s1` 프리셋 = 보고서 비교 기준 원 8 자 (width 3.5 · 1.0 m/s · accel 1.5 · h 0), 옛 s1 은 `s1_w2`
+- 왜: 사용자 (2026-11-29) "pit s1 && amrseq 이거의 기본값을 (8자경로) amrall3 bag:=c8vsweep 에 쓰인 녀석으로 바꿔줘 — 추후 보고서에 쓸 비교 지표 뽑을때 이 세팅으로".
+  그 판 (005911_c8vsweep, 18 판) 에서 MPC 가 추종 둘 다 이기고 지는 지표 없음 (analysis/torque_mpc_real/tune/RESULTS_KO.md c8v100 절).
+- 바꾼 파일:
+  - `controller/mpc/config/pitwall_presets.yaml` — s1 reference width 2.0 → 3.5, accel 1.0 → 1.5 (나머지 그대로), mpc 에 load_com_height 0.0. 옛 s1 을 `s1_w2` 로 그대로 남김.
+  - `controller/mpc/tools/tune_report.py` — 판의 경로를 /seq/status 이름 대신 기준 값으로만 가른다 (모든 프리셋과 비교). 옛 tune 판의 "s1" 은 이제 s1_w2 로 간다.
+  - `amr/notes_amr/pitwall_usage.md` — 실차 순서의 pit s1 설명.
+- 확인: c8vsweep 18 판의 run_config 기준 값을 새 s1 과 비교 → 다른 값 없음 (preset_of → s1), tune2 원 판 → s1_w2. MPC 무장 값 18 판 모두 새 s1 mpc 와 같음 (h 0).
+  pytest test_seq_plan · test_tune_plan 23 통과 (s1 부하 검사 · 배치 다리 연결). amrtune --dry 정상 (원 판 ~23 s). 실차 미확인.
+- 주의: amrtune 배치도 새 s1 (큰 원) 을 쓴다. 11-28 tune 누적표의 s1 판은 다시 뽑으면 s1_w2 로 간다 (amrtunerep --seed --force).
+  그 판 출발점은 (−0.088, 1.348) · 19.4° (amrseq --anchor-pose=-0.088,1.348,19.41 로 같은 자리).
+
+### 2026-11-28 (11) — 자동 튜닝 `amrtune` · `amrtunerep`, MPC 실행 중 값에 무게중심 높이 `load_com_height`
+- 왜: 사용자 (2026-11-28 밤) "후보군 변형 조금씩 해가면서 … PP 랑 adpp 보다 모든 면에서 우세한 8circle, zigzag, poly 에서의 muhat 과 lqr gain 값 찾을건데
+  … 사람이 손으로 옮기지 않고도", "중간슬립도 이기고 싶은데", "자동화 먼저". 원 8 자 중간 슬립 초과가 안쪽 앞바퀴 제동 (하중 이동 끔 배분) 이고
+  h 0.15 launch A/B (232735) 가 원에서 다섯 지표 모두 PP·ADPP 보다 나아 (analysis/torque_mpc_real/2026-11-28_c8_slip_win/RESULTS_KO.md), h 를 판마다 바꿀 수 있어야 했다.
+- 바꾼 파일:
+  - `controller/mpc_cpp/src/torque_mpc_node.cpp` — kLiveParams 에 `load_com_height` (범위 0 ~ 0.3 m, 0 = 하중 이동 끔. dynamic_cap · weighted_alloc 은 launch 값 그대로).
+    /torque_mpc/config live JSON 에 `load_com_height`, live_json 버퍼 768 → 1024. `amr_mpc_cpp` 빌드함 (23:33, 경고 0).
+  - `controller/mpc/tools/seq.py` — Seq 노드 · 다리 하나 실행을 모듈 수준 `ros_node()` · `run_leg()` 로 꺼냄 (amrseq 동작·출력 같음). /seq/status 다리 값에 `preset` · `cond`.
+    `set()` 이 DOUBLE_ARRAY · INTEGER 도 맞춰 넣는다. `set_mpc()` = MPC 값 넣고 /torque_mpc/config live 에 보일 때까지 확인.
+  - `controller/mpc/tools/tune.py` (새) — `amrtune --cond μ̂:배율:h,…` 세 경로 × 후보 한 배치, 경로 사이 이동 (line 0.3 m/s 헤딩 그대로 → rotate), 감시 판 PP·ADPP,
+    zigzag 는 후보마다 fwd·rev 짝, 시작 전 값 검사, `--dry --plot` (ROS 없이), `--skip` (지금 자리에서 다음 다리 출발점까지 알아서), `--from-here` (시뮬).
+  - `controller/mpc/tools/tune_metrics.py` (새) — 11-28 분석 `seq_s1.py` read · metrics 그대로 + 중간 슬립 m25.
+  - `controller/mpc/tools/tune_report.py` (새) — `amrtunerep [bag]` 누적표 `analysis/torque_mpc_real/tune/rows.json`, 다섯 지표 × 세 경로 15 칸 판정, 감시 판 ± 2σ, 다음 후보 + 명령. `--seed` = 11-28 bag 13 개.
+  - `controller/mpc/config/tune_anchors.yaml` (새) — 세 경로 출발점 (220501 값, 지도 좌표).
+  - `controller/mpc/tools/bag_runs.py` — r["seq"] 에 preset · cond. `tools/pit.py` MPC_LIVE 에 load_com_height (pit show 에 h).
+  - `controller/mpc/tools/amr_aliases.sh` — `amrtune` · `amrtunerep`. `test/test_seq_plan.py` 실행 중 값 이름에 load_com_height. `test/test_tune_plan.py` (새, 11 개).
+  - `amr/notes_amr/pitwall_usage.md` — 바꿀 수 있는 값 표 · "세 경로 자동 튜닝" 절.
+- 확인:
+  - pytest test_tune_plan · test_seq_plan 23 통과 (배치 전체를 다리마다 기준 at() 으로 따라가 다음 다리 출발점·마지막 s1 출발점에 1e-6 m 안).
+  - tune_metrics 로 232735 4 판 재계산 → 11-28 분석값과 차 0. `amrtunerep --seed` 188 판, 기준선 = 11-28 분석 (s1 PP 18 판 6.82 cm · 13.41 % · 43.49 %) 과 같음.
+  - 시뮬 (도메인 93, controller:=all friction, `--cond 0.60:1.2:0,0.60:1.2:0.15 --from-here`, 30 다리 계획): 값 검사 통과 (MPC 가 load_com_height 를 실행 중에 받음),
+    다리 1~11 완주 — s1 6 판 (MPC h 0 · 0.15 · PP · ADPP), s1→s2 이동 (line 2.06 m · rotate −88°), zigzag fwd · 복귀 · rev. MPC 노드 로그에 판마다 h 0 ↔ 0.15 "바로 적용" 33 번, 거부 0.
+    다리 12 (복귀 회전) 에서 시뮬 wheel·state 0.33 s 끊김 fault → 설계대로 무장 끄고 중단 (23:49:32). 같은 때 (23:49:06) 실차 스택이 도메인 81 에 떠서 CPU 가 몰렸다 → 시뮬을 바로 껐다 (sim_plant 0 개 확인).
+    s2→s3 이동 · polyline · 끝의 s1 복귀 이동 · --skip 이어가기는 시뮬에서 못 봤다.
+  - 실차 미확인.
+- 주의: 실차 launch 에 `max_com_height` · `mpc_com_height` 를 주지 말 것 (기준 부하 예산이 PP·ADPP 기준 판과 달라진다 / h 는 amrtune 이 판마다).
+  이동 직선 위 물건은 처음 한 번 사람이 확인 (`amrtune --dry --plot`).
+
 ### 2026-11-28 (10) — `amrseq` 기본 회차 수: 세 경로 모두 5 → 6
 - 왜: 사용자 (2026-11-28) "기본값 6 으로 바꿔줘" — μ̂ 0.60 · 배율 1.2 튜닝 뒤 세 경로 다시 돌기 전. zigzag 는 제어기마다 fwd·rev 3:3, 순서 끝에 A 로 돌아온다.
 - 바꾼 파일: `mpc/tools/seq.py` `default_n` (늘 6), 도움말·`amr_aliases.sh` 표·`pitwall_usage.md`, `test_seq_plan.py`. `--n 5` 로 예전처럼.

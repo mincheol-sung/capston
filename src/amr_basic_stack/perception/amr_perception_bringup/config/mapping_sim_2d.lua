@@ -1,5 +1,5 @@
 -- ============================================================================
--- mapping_sim_2d.lua — Isaac Sim 창고용 매핑. mapping_2d.lua 위에 범위만 넓힌다.
+-- mapping_sim_2d.lua — Isaac Sim 창고용 매핑. mapping_2d.lua 의 범위를 넓힌다.
 --
 -- 왜 따로 두나 (2026-09-14 실측, isaac_warehouse):
 --   창고는 열린 바닥이라 /scan 의 거리 분포가 min 9.3 / median 17 / p90 25 m 다.
@@ -10,6 +10,10 @@
 --   실차(RPLidar S2, 실내 건물)는 mapping_2d.lua 의 20 을 그대로 쓴다.
 -- ============================================================================
 include "mapping_2d.lua"
+
+-- Isaac publishes front and rear LaserScans.
+options.num_laser_scans = 2
+options.num_point_clouds = 0
 
 TRAJECTORY_BUILDER_2D.max_range = 30.
 TRAJECTORY_BUILDER_2D.adaptive_voxel_filter.max_range = 30.
