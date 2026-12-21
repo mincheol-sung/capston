@@ -15,19 +15,13 @@
 --   그 모드의 파일에서 덮어쓸 것.
 --
 -- ── 센서 입력 ───────────────────────────────────────────────────────────
---   /scan_front_carto, /scan_rear_carto
---                원본 LaserScan의 stamp/scan_time/time_increment를 보존하고
---                자기관측 섹터만 마스킹한 Cartographer 전용 입력
+--   /points_front_carto, /points_rear_carto
+--                섹터를 통과한 각 점에 SDK 측정 시각을 보존한 PointCloud2
 --   /odom        roboclaw_mecanum_node 휠 오도메트리(raw), 50Hz
 --   /camera/imu  D455 내장 IMU(gyro+accel). frame=camera_imu_optical_frame, 200Hz
 --
--- ★ 두 LaserScan을 따로 넣는 이유
---   회전식 라이다 두 대의 비동기 포인트 시각은 하나의 LaserScan
---   time_increment로 표현할 수 없다. 기존 dual_scan_merger는 100ms에 걸쳐
---   취득한 포인트를 time_increment=0으로 만들어 주행 중 motion distortion을
---   만들었다. scan_sector_filter가 각 원본의 시간/빔 순서를 그대로 보존하고
---   front [-95,95] / rear [85,-85] 섹터 밖만 inf로 마스킹한다.
---   cartographer는 scan_1, scan_2 두 센서를 직접 collate/deskew한다.
+--   Cartographer는 두 점군의 time 필드로 각 점의 측정 시각을 복원해
+--   주행 중 한 바퀴를 스캔하는 동안의 움직임을 보정한다.
 --
 -- ── TF 소유권 ───────────────────────────────────────────────────────────
 --   map -> odom        ekf_carto (robot_localization, ekf_carto_*.yaml)
@@ -76,10 +70,10 @@ options = {
   use_nav_sat = false,
   use_landmarks = false,
 
-  num_laser_scans = 2,                   -- timing 보존 front/rear 두 입력
+  num_laser_scans = 0,
   num_multi_echo_laser_scans = 0,
-  num_subdivisions_per_laser_scan = 1,   -- 포인트별 time_increment는 그대로 유지됨
-  num_point_clouds = 0,
+  num_subdivisions_per_laser_scan = 1,
+  num_point_clouds = 2,
 
   lookup_transform_timeout_sec = 0.2,
   submap_publish_period_sec = 0.3,

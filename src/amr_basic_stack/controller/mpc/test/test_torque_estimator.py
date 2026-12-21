@@ -75,6 +75,39 @@ def test_static_init_finds_biases():
     assert est.b_g == pytest.approx(0.002, abs=1e-9)
 
 
+def _feed_static(est, T, ax, ay, wz, hz=400.0):
+    for i in range(int(T * hz)):
+        t = i / hz
+        est.imu(t, ax(t), ay(t), wz(t))
+
+
+def test_static_init_passes_with_body_vibration():
+    """2026-11-19 실차: 서 있어도 차체가 30~200 Hz 로 떨려 (a_x 77 Hz, a_y 100 Hz) 원신호 std 0.12~0.17 m/s² → 문턱 0.10 을 못 넘어
+    추정값이 안 나왔다 (bag 174603~175042). 50 ms 평균으로 재면 통과하고, 바이어스는 원신호 평균 그대로."""
+    rng = np.random.default_rng(1)
+    ax = lambda t: -0.15 + 0.24 * math.sin(2 * math.pi * 77 * t) + rng.normal(0, 0.02)     # std ≈ 0.17
+    ay = lambda t: 0.13 + 0.15 * math.sin(2 * math.pi * 100 * t + 0.3) + rng.normal(0, 0.02)
+    wz = lambda t: 0.002 + rng.normal(0, 0.0026)
+    est = PlanarStateEstimator(CFG)
+    _feed_static(est, 1.5, ax, ay, wz)
+    assert est.bias_ready
+    assert est.b_a == pytest.approx([-0.15, 0.13], abs=0.01)
+    old = PlanarStateEstimator({**CFG, "init_block_s": 0.0})                                # 예전 판정 (원신호) — 재현
+    _feed_static(old, 3.0, ax, ay, wz)
+    assert not old.bias_ready
+
+
+def test_static_init_still_rejects_motion():
+    """저주파 움직임 (밀거나 출발: 1 Hz ±0.3 m/s², 50 ms 평균 std ≈ 0.21) 은 진동이 섞여도 그대로 거부한다."""
+    rng = np.random.default_rng(2)
+    ax = lambda t: -0.15 + 0.3 * math.sin(2 * math.pi * 1.0 * t) + 0.24 * math.sin(2 * math.pi * 77 * t) + rng.normal(0, 0.02)
+    ay = lambda t: 0.13 + rng.normal(0, 0.02)
+    wz = lambda t: 0.002 + rng.normal(0, 0.0026)
+    est = PlanarStateEstimator(CFG)
+    _feed_static(est, 3.0, ax, ay, wz)
+    assert not est.bias_ready
+
+
 def test_noise_free_tracks_truth_with_delayed_poses():
     # 포즈가 0.13 s 늦게 와도 (0.9 m/s 면 12 cm 어긋난 값) 그 시각의 추정과 비교하므로 오차가 없어야 한다
     est = PlanarStateEstimator(CFG)
@@ -261,3 +294,162 @@ def test_pose_dropout_stops_output():
     assert est.ready_to_publish()
     est0 = PlanarStateEstimator(dict(CFG, max_dead_reckoning=0.0))   # 0 이면 검사 안 함
     assert est0.max_dead_reckoning == 0.0
+
+
+# ── 실차 배달 방식(QoS) 점검 (2026-11-13) ─────────────────────────────────────────
+#   실차 imu_to_base_node 는 /imu/base_link 를 BEST_EFFORT 로 낸다. 추정기가 RELIABLE 로 받으면 연결이 막혀
+#   IMU 가 0 개가 된다. 시뮬이 RELIABLE 로 내던 동안은 이 잘못이 시뮬에서 안 드러났다.
+def _deliveries(publisher_reliability):
+    """주어진 배달 방식으로 IMU 를 내면 추정기가 몇 개 받는가."""
+    import time
+
+    import rclpy
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.node import Node
+    from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
+    from sensor_msgs.msg import Imu
+
+    from amr_mpc.nodes.state_estimator import StateEstimatorNode
+    topic = f"/qos_test_{publisher_reliability.name.lower()}/imu"      # 돌고 있는 다른 시뮬과 안 섞이게
+    rclpy.init(args=["--ros-args", "-p", f"imu_topic:={topic}"])
+    try:
+        est = StateEstimatorNode()
+        src = Node("qos_test_imu_source")
+        pub = src.create_publisher(Imu, topic, QoSProfile(reliability=publisher_reliability,
+                                                          history=HistoryPolicy.KEEP_LAST, depth=20))
+        ex = SingleThreadedExecutor()
+        ex.add_node(est)
+        ex.add_node(src)
+        end = time.monotonic() + 5.0
+        while est.n_imu == 0 and time.monotonic() < end:
+            m = Imu()
+            m.header.stamp = src.get_clock().now().to_msg()
+            pub.publish(m)
+            ex.spin_once(timeout_sec=0.02)
+        n = est.n_imu
+        est.destroy_node()
+        src.destroy_node()
+        return n
+    finally:
+        rclpy.shutdown()
+
+
+def test_estimator_receives_best_effort_imu_like_real_robot():
+    from rclpy.qos import ReliabilityPolicy
+    assert _deliveries(ReliabilityPolicy.BEST_EFFORT) > 0      # 실차 imu_to_base_node
+
+
+def test_estimator_still_receives_reliable_imu():
+    from rclpy.qos import ReliabilityPolicy
+    assert _deliveries(ReliabilityPolicy.RELIABLE) > 0         # RELIABLE 로 내는 다른 발행자도 받는다
+
+
+def test_sim_imu_is_published_best_effort_like_real_robot():
+    """시뮬 IMU 를 실차와 같은 BEST_EFFORT 로 내야, RELIABLE 구독 실수를 시뮬에서도 잡는다."""
+    import rclpy
+    from rclpy.qos import ReliabilityPolicy
+
+    from amr_mpc.nodes.sim_plant_torque import SimPlantTorqueNode
+    rclpy.init(args=["--ros-args", "-p", "sensors:=true", "-p", "imu_topic:=/qos_test_sim/imu",
+                     "-p", "pose_topic:=/qos_test_sim/pose", "-p", "wheel_states_topic:=/qos_test_sim/ws",
+                     "-p", "truth_topic:=/qos_test_sim/truth", "-p", "cmd_topic:=/qos_test_sim/cmd"])
+    try:
+        n = SimPlantTorqueNode()
+        assert n.pub_imu.qos_profile.reliability == ReliabilityPolicy.BEST_EFFORT
+        n.destroy_node()
+    finally:
+        rclpy.shutdown()
+
+
+# ── slam 모드 (2026-11-19, 원래 설계: SLAM 으로 덮어쓰기) ────────────────────────────
+SLAM = {**CFG, "mode": "slam", "slam_v_lpf_hz": 2.0}
+
+
+def test_mode_is_validated():
+    with pytest.raises(ValueError):
+        PlanarStateEstimator({**CFG, "mode": "kalman"})
+    assert PlanarStateEstimator(CFG).mode == "kf"                      # 기본은 kf
+
+
+def test_slam_mode_overwrites_and_follows_jumps():
+    est = PlanarStateEstimator(SLAM)
+    simulate(est, T=1.6)
+    t = 1.6
+
+    def run(n_poses, x):
+        nonlocal t
+        res = []
+        for k in range(n_poses * 20):
+            t += 0.005
+            if k % 20 == 0:
+                res.append(est.pose(t - 0.13, R_IMU[0] + x, R_IMU[1], 0.0))
+            est.imu(t, -0.15, 0.13, 0.002)
+        return res
+
+    assert run(3, 0.0) == ["used"] * 3
+    assert run(1, 0.5) == ["jump_used"]               # kf 는 버리지만 slam 은 그대로 따른다
+    assert est.state()[1] == pytest.approx(0.5, abs=1e-3)
+    assert abs(est.v[0]) < 1e-3                       # 튄 쌍의 차분(0.5 m / 0.1 s = 5 m/s)은 속도로 쓰지 않는다
+    assert run(2, 0.5) == ["used"] * 2
+    assert est.state()[1] == pytest.approx(0.5, abs=1e-3) and abs(est.v[0]) < 1e-3
+    assert est.jump_count == 1                        # fault_monitor 의 pose_jump 용으로 개수는 센다
+
+
+def test_slam_mode_compensates_pose_delay():
+    # 잡음 없는 원 주행 (0.3~0.9 m/s), 포즈 0.13 s 늦게 도착. 늦은 포즈를 지금 상태에 그대로 썼다면 v·0.13 ≈ 4~12 cm 뒤처진다.
+    # 포즈 시각에 덮어쓰고 지금까지 전파하므로 남는 것은 차분 속도의 T/2 지연과 저역통과 지연에서 오는 오차뿐이다.
+    est = PlanarStateEstimator(SLAM)
+    o = simulate(est, T=14.0)
+    m = o[:, 0] > 4.0
+    pos = float(np.sqrt(np.mean(o[m, 1] ** 2 + o[m, 2] ** 2)))
+    vel = float(np.sqrt(np.mean(o[m, 4] ** 2 + o[m, 5] ** 2)))
+    print(f"\n  slam 모드, 잡음 없음: 위치 RMS {pos*1e3:.2f} mm, 속도 RMS {vel*1e3:.1f} mm/s")
+    assert pos < 0.012 and vel < 0.06
+    assert est.jump_count == 0
+
+
+def test_slam_mode_realistic_noise_is_bounded_but_worse_than_kf():
+    noise = dict(accel=0.95, gyro=0.09, xy=0.003, yaw=math.radians(0.2))
+    res = {}
+    for mode, cfg in (("kf", CFG), ("slam", SLAM)):
+        est = PlanarStateEstimator(cfg)
+        o = simulate(est, T=30.0, noise=noise, seed=3)
+        m = o[:, 0] > 4.0
+        res[mode] = (float(np.sqrt(np.mean(o[m, 1] ** 2 + o[m, 2] ** 2))), float(np.sqrt(np.mean(o[m, 4] ** 2 + o[m, 5] ** 2))))
+    print(f"\n  실측 수준 잡음: kf 위치 {res['kf'][0]*1e3:.1f} mm 속도 {res['kf'][1]*1e3:.0f} mm/s | "
+          f"slam 위치 {res['slam'][0]*1e3:.1f} mm 속도 {res['slam'][1]*1e3:.0f} mm/s")
+    assert res["slam"][0] < 0.02 and res["slam"][1] < 0.1
+    assert res["kf"][1] < res["slam"][1]               # 속도는 kf 가 낫다 (2026-11-06 에 kf 로 바꾼 이유)
+
+
+@pytest.mark.parametrize("once", [False, True])
+def test_sim_pose_jump_kf_vs_slam(once):
+    """시뮬 포즈 튐 흉내 (sim_sensors slam_jump_*, 2026-11-19). 출발 3 s 뒤 SLAM 이 옆으로 0.3 m 옮겨 간다.
+    계속 옮겨 간 경우 kf 는 4 번 버리고 5 번째에 따라가고(reset), slam 은 첫 포즈부터 따라간다.
+    스캔 하나만 틀린 경우 kf 는 버리고(jump) 원래 자리를 지키지만, slam 은 0.3 m 갔다가 다음 스캔에 돌아온다."""
+    jump = dict(slam_jump_t=3.0, slam_jump_dx=0.0, slam_jump_dy=0.3, slam_jump_once=once)
+    res = {}
+    for mode in ("kf", "slam"):
+        o, est = run_with_sim_sensors({**QUIET, **jump}, "stamped", T=9.0, est_cfg={"mode": mode})
+        m = (o[:, 0] > 5.0) & (o[:, 0] < 9.0)
+        res[mode] = (est.jump_count, float(np.abs(o[m, 2]).max()), float(np.abs(o[-1, 2])))
+    print(f"\n  튐 {'스캔 하나' if once else '계속'}: kf 튐 {res['kf'][0]} 회, 끝 y 오차 {res['kf'][2]*100:.1f} cm | "
+          f"slam 튐 {res['slam'][0]} 회, 끝 y 오차 {res['slam'][2]*100:.1f} cm")
+    # 참값 기준 오차: SLAM 이 계속 옮겨 갔으면 결국 둘 다 SLAM(= 참값 + 0.3 m) 을 따른다
+    if not once:
+        assert res["kf"][2] == pytest.approx(0.3, abs=0.02) and res["slam"][2] == pytest.approx(0.3, abs=0.02)
+        assert res["kf"][0] >= 4 and res["slam"][0] == 1     # slam 은 한 번 튀고 바로 새 자리 (잔차가 다시 작아진다)
+    else:
+        assert res["kf"][2] < 0.01 and res["slam"][2] < 0.01  # 둘 다 결국 참값으로
+        assert res["kf"][0] == 1 and res["slam"][0] == 2    # slam 은 갈 때·돌아올 때 두 번 튄다
+
+
+def test_sim_sensors_jump_injection():
+    s = SimSensors({**QUIET, "slam_jump_t": 0.5, "slam_jump_dx": 0.2, "slam_jump_once": True}, seed=0)
+    xs = []
+    for k in range(400):                                       # 2 s, 0.1 m/s 직진
+        t = k * 0.005
+        out = s.step(t, np.array([0.1 * t, 0.0, 0.0]), np.array([0.1, 0.0, 0.0]))
+        xs += [(ts, x - 0.1 * ts - s.r[0]) for (ts, x, y, yaw) in out["poses"]]
+    off = [round(d, 3) for _, d in xs]
+    assert off.count(0.2) == 1 and s.jumps_done == 1             # 스캔 하나만 0.2 m 옮겨졌다

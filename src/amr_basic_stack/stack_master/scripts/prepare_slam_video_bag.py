@@ -14,9 +14,15 @@ from pathlib import Path
 import sys
 
 
-TOPICS = {
+SCAN_TOPICS = {
     "/scan_front_carto": ("/scan_1", "sensor_msgs/msg/LaserScan"),
     "/scan_rear_carto": ("/scan_2", "sensor_msgs/msg/LaserScan"),
+}
+CLOUD_TOPICS = {
+    "/points_front_carto": ("/points2_1", "sensor_msgs/msg/PointCloud2"),
+    "/points_rear_carto": ("/points2_2", "sensor_msgs/msg/PointCloud2"),
+}
+COMMON_TOPICS = {
     "/camera/imu": ("/imu", "sensor_msgs/msg/Imu"),
     "/odom": ("/odom", "nav_msgs/msg/Odometry"),
     "/tf_static": ("/tf_static", "tf2_msgs/msg/TFMessage"),
@@ -63,7 +69,7 @@ def main() -> int:
         import rosbag2_py
         from nav_msgs.msg import Odometry
         from rclpy.serialization import deserialize_message
-        from sensor_msgs.msg import Imu, LaserScan
+        from sensor_msgs.msg import Imu, LaserScan, PointCloud2
         from tf2_msgs.msg import TFMessage
     except ImportError as exc:
         raise RuntimeError(
@@ -73,6 +79,7 @@ def main() -> int:
     message_types = {
         "sensor_msgs/msg/LaserScan": LaserScan,
         "sensor_msgs/msg/Imu": Imu,
+        "sensor_msgs/msg/PointCloud2": PointCloud2,
         "nav_msgs/msg/Odometry": Odometry,
         "tf2_msgs/msg/TFMessage": TFMessage,
     }
@@ -87,7 +94,9 @@ def main() -> int:
         entry.topic_metadata.name: int(entry.message_count)
         for entry in source_metadata.topics_with_message_count
     }
-    for name, (_, expected_type) in TOPICS.items():
+    has_clouds = any(source_counts.get(name, 0) for name in CLOUD_TOPICS)
+    topics = {**(CLOUD_TOPICS if has_clouds else SCAN_TOPICS), **COMMON_TOPICS}
+    for name, (_, expected_type) in topics.items():
         if name not in available or source_counts.get(name, 0) == 0:
             raise ValueError(f"Required source topic is missing or empty: {name}")
         if available[name].type != expected_type:
@@ -101,7 +110,7 @@ def main() -> int:
     cutoff_ns = None
     if args.max_duration is not None:
         cutoff_ns = round((source_start_sec + args.max_duration) * 1_000_000_000)
-    reader.set_filter(rosbag2_py.StorageFilter(topics=list(TOPICS)))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=list(topics)))
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     writer = rosbag2_py.SequentialWriter()
@@ -109,7 +118,7 @@ def main() -> int:
         rosbag2_py.StorageOptions(uri=str(args.output), storage_id="mcap"),
         rosbag2_py.ConverterOptions("cdr", "cdr"),
     )
-    for topic_id, (name, (destination, _)) in enumerate(TOPICS.items()):
+    for topic_id, (name, (destination, _)) in enumerate(topics.items()):
         original = available[name]
         writer.create_topic(rosbag2_py.TopicMetadata(
             id=topic_id,
@@ -119,7 +128,7 @@ def main() -> int:
             offered_qos_profiles=original.offered_qos_profiles,
         ))
 
-    counts = {destination: 0 for destination, _ in TOPICS.values()}
+    counts = {destination: 0 for destination, _ in topics.values()}
     header_stamps = {}
     static_transforms = {}
     first_record_ns = None
@@ -129,7 +138,7 @@ def main() -> int:
             source_topic, data, record_ns = reader.read_next()
             if cutoff_ns is not None and record_ns > cutoff_ns:
                 break
-            destination, type_name = TOPICS[source_topic]
+            destination, type_name = topics[source_topic]
             message = deserialize_message(data, message_types[type_name])
             if source_topic == "/tf_static":
                 for transform in message.transforms:
@@ -171,7 +180,7 @@ def main() -> int:
     metadata = {
         "bag_name": args.input.name,
         "duration_sec": (last_record_ns - first_record_ns) / 1_000_000_000,
-        "config": "mapping_hq_2d.lua",
+        "config": "mapping_hq_2d.lua" if has_clouds else "mapping_hq_laserscan_2d.lua",
         "bag_start_sec": source_start_sec,
         "output": str(args.output),
         "topic_counts": counts,
@@ -185,7 +194,7 @@ def main() -> int:
         "static_transforms": transforms,
         "max_duration_sec": args.max_duration,
         "topic_remap": {name: destination
-                        for name, (destination, _) in TOPICS.items()},
+                        for name, (destination, _) in topics.items()},
         "source": {
             "path": str(args.input),
             "storage_identifier": source_metadata.storage_identifier,

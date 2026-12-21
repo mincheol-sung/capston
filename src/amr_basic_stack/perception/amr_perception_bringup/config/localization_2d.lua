@@ -2,7 +2,7 @@
 -- localization_2d.lua — 저장된 맵(.pbstream) 위에서 순수 측위만 수행.
 --
 -- mapping_2d.lua 를 베이스로 하고 달라지는 것만 덮어쓴다. 여기 없는 항목은
--- 매핑과 완전히 동일하다(센서 토픽, IMU 사용, 상관 스캔매칭, TF 소유권 등).
+-- 매핑과 완전히 동일하다(IMU 사용, 상관 스캔매칭, TF 소유권 등).
 --
 -- 실행 시 반드시 -load_state_filename 으로 .pbstream 을 넘겨야 한다.
 -- 초기 위치는 set_initial_pose_node 가 RViz "2D Pose Estimate" 로 받아
